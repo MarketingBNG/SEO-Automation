@@ -1080,15 +1080,20 @@ export default function SettingsTab() {
             <Actions>
               <Pill>{clarityData.Traffic?.totalSessionCount ?? 0} sessions</Pill>
               <Pill>{clarityData.Traffic?.distinctUserCount ?? 0} distinct users</Pill>
-              <Pill tone={clarityData.RageClickCount?.sessionsCount > 0 ? 'danger' : 'success'}>
-                {clarityData.RageClickCount?.sessionsCount ?? 0} rage-click sessions
-              </Pill>
-              <Pill tone={clarityData.DeadClickCount?.sessionsCount > 0 ? 'danger' : 'success'}>
-                {clarityData.DeadClickCount?.sessionsCount ?? 0} dead-click sessions
-              </Pill>
-              <Pill tone={clarityData.ScriptErrorCount?.sessionsCount > 0 ? 'danger' : 'success'}>
-                {clarityData.ScriptErrorCount?.sessionsCount ?? 0} JS error sessions
-              </Pill>
+              {/* Clarity's sessionsCount on these metrics is ALL sessions; the share that had the problem is
+                  sessionsWithMetricPercentage. Show that share and the number of sessions it means. */}
+              {([['RageClickCount', 'rage clicks'], ['DeadClickCount', 'dead clicks'], ['ScriptErrorCount', 'JS errors']] as const).map(([k, label]) => {
+                const m: any = clarityData[k] || {};
+                const pctRaw = Number(m.sessionsWithMetricPercentage);
+                const pct = Number.isFinite(pctRaw) ? Math.round(pctRaw * 10) / 10 : null;
+                const total = Number(clarityData.Traffic?.totalSessionCount ?? m.sessionsCount ?? 0);
+                const affected = pct === null ? null : Math.round((total * pct) / 100);
+                return (
+                  <Pill key={k} tone={pct === null ? undefined : pct >= 10 ? 'danger' : pct > 0 ? 'warn' : 'success'}>
+                    {pct === null ? `${label}: no data` : `${affected} sessions with ${label} (${pct}%)`}
+                  </Pill>
+                );
+              })}
             </Actions>
           )}
           {clarityData && clarityData.Traffic?.totalSessionCount === 0 && (

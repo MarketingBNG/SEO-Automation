@@ -5,6 +5,7 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 affects most: writer, fact-check, ops, seo, publisher, social.
 
 ## 2026-11-29
+- (seo) Microsoft Clarity card: rage clicks, dead clicks and JS errors now show the sessions that actually had them (and the %), not the total session count Clarity returns alongside.
 - (ops) DNS fallback also asks DNS over HTTPS (Cloudflare, then Google): the server's network filters plain DNS for tracking domains (Clarity, Google Analytics), which DNS over HTTPS still answers.
 - (ops) DNS fallback: when the server's own DNS cannot find a host (ENOTFOUND, as for Microsoft Clarity and GA4), the dashboard asks public resolvers (1.1.1.1, 8.8.8.8) instead, so it no longer depends on a Coolify DNS option.
 - (seo) Microsoft Clarity: a dropped connection is retried once and the error names the network cause instead of "fetch failed".
