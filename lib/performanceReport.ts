@@ -89,7 +89,12 @@ const gaDate = (v) => `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6, 8)}`;
 // The website's live posts with their text (FAQ and freshness counts).
 async function sitePosts() {
   // At most 25 s on post texts per report; the rest come from the cache on the next load.
-  return livePosts({ full: true, budgetMs: 25000 });
+  // The whole website read gets at most 30 s: when the site is slow or refusing (429), the report shows
+  // everything else at once and says the website data is missing, instead of waiting out retries.
+  return Promise.race([
+    livePosts({ full: true, budgetMs: 25000 }),
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('The website did not answer within 30 s (it may be rate-limiting the dashboard: 429). Shown without website data.')), 30000)),
+  ]);
 }
 
 function contentStats(posts) {
