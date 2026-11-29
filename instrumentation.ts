@@ -6,6 +6,8 @@ export async function register() {
     // IPv6 address first (Google APIs have one) and fails with "fetch failed" (seen on GA4).
     const dns = await import('node:dns');
     dns.setDefaultResultOrder('ipv4first');
+    // When the server's DNS cannot find a host (ENOTFOUND), ask public resolvers instead (lib/dnsFallback).
+    (await import('./lib/dnsFallback')).installDnsFallback();
     const net = await import('node:net');
     if (typeof net.setDefaultAutoSelectFamily === 'function') net.setDefaultAutoSelectFamily(true);
     const { installOverloadGuard } = await import('./lib/overload');

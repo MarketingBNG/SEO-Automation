@@ -5,6 +5,7 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 affects most: writer, fact-check, ops, seo, publisher, social.
 
 ## 2026-11-29
+- (ops) DNS fallback: when the server's own DNS cannot find a host (ENOTFOUND, as for Microsoft Clarity and GA4), the dashboard asks public resolvers (1.1.1.1, 8.8.8.8) instead, so it no longer depends on a Coolify DNS option.
 - (seo) Microsoft Clarity: a dropped connection is retried once and the error names the network cause instead of "fetch failed".
 - (seo) Report charts show real dates: the axis reads '12 Sep' and the tooltip the whole week ('12 Sep - 18 Sep 2026') instead of 'Week of 09-12'; the zero-clicks warning names the first day with no clicks and the last week that had clicks.
 - (seo) Overall report chart: plain labels (from Google search, from question searches, from AI tools), a short reading of each line with the last 4 weeks against the 4 before, and a red warning when Google clicks fall to zero and stay there (missing Search Console data or the site not being indexed).
