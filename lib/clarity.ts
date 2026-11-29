@@ -11,9 +11,15 @@ async function getInsights({ numOfDays = 3, dimensions = [] }: any = {}) {
   url.searchParams.set('numOfDays', String(numOfDays));
   dimensions.slice(0, 3).forEach((d, i) => url.searchParams.set(`dimension${i + 1}`, d));
 
-  const res = await fetch(url.toString(), {
+  const call = () => fetch(url.toString(), {
     signal: AbortSignal.timeout(30000),
     headers: { Authorization: `Bearer ${getToken()}` },
+  });
+  // A dropped connection is tried once more; "fetch failed" alone says nothing, so name the cause
+  // (ENOTFOUND = the server's DNS cannot find Clarity; ETIMEDOUT / ECONNRESET = network).
+  const res = await call().catch(async () => {
+    await new Promise((r) => setTimeout(r, 2000));
+    return call().catch((e: any) => { throw new Error(`Clarity could not be reached: ${e?.cause?.code || e?.cause?.message || e?.message || e}`); });
   });
 
   if (!res.ok) {
