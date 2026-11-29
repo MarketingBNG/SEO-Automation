@@ -4,6 +4,9 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 `main`. Format: `- (part) what changed and what it means for the work`, where the part is the one it
 affects most: writer, fact-check, ops, seo, publisher, social.
 
+## 2026-11-29
+- (ops) Removed the Client insight review section from the Meetings page (owner). Meetings are still pulled, cleaned and approved automatically.
+
 ## 2026-11-28
 - (seo) The SEO reports wait at most 30 seconds for the website: while the site refuses the dashboard (429), they load the rest at once and say the website data is missing.
 - (ops) Training (owner): only a TEST locks the laptop (SEB) and the dashboard; lessons never lock and are read on the dashboard, so on a lesson day SEB does not open. No test this week: Saturday 28 Nov's untaken tests are removed, and training (lessons and tests) restarts on Monday 30 Nov with two tests a week per person. Daily lessons are made by the API again at 08:00 IST (the Claude Code subscription queue for lessons is off; setting training_via_subscription = 'on' turns it back on).
