@@ -5,6 +5,7 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 affects most: writer, fact-check, ops, seo, publisher, social.
 
 ## 2026-11-29
+- (seo) Overall report chart: plain labels (from Google search, from question searches, from AI tools), a short reading of each line with the last 4 weeks against the 4 before, and a red warning when Google clicks fall to zero and stay there (missing Search Console data or the site not being indexed).
 - (ops) Removed the Client insight review section from the Meetings page (owner). Meetings are still pulled, cleaned and approved automatically.
 
 ## 2026-11-28

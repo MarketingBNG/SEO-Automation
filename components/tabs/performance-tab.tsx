@@ -405,14 +405,15 @@ export default function PerformanceTab({ view, onOpen }: { view: string; onOpen?
             </CardHeader>
             <CardContent>
               <Kpis kpis={[p.seo.kpis[0], p.seo.kpis[1], p.seo.kpis[5], p.seo.kpis[6], p.aeo.kpis[0], p.geo.kpis[0]]} />
+              <ChartGuide labels={p.seo.series.labels} clicks={p.seo.series.clicks} ai={p.geo.series.aiVisits} questions={p.aeo.series.questionClicks} />
               <LineChart
-                title="Clicks and visits per week"
+                title="Visitors per week, by where they came from"
                 labels={p.seo.series.labels}
                 splitAt={split}
                 series={[
-                  { name: 'Google clicks (SEO)', values: p.seo.series.clicks },
-                  { name: 'Question clicks (AEO)', values: p.aeo.series.questionClicks },
-                  { name: 'AI visits (GEO)', values: p.geo.series.aiVisits },
+                  { name: 'From Google search (SEO)', values: p.seo.series.clicks },
+                  { name: 'From question searches (AEO)', values: p.aeo.series.questionClicks },
+                  { name: 'From AI tools like ChatGPT (GEO)', values: p.geo.series.aiVisits },
                 ]}
               />
             </CardContent>
@@ -438,6 +439,38 @@ export default function PerformanceTab({ view, onOpen }: { view: string; onOpen?
       )}
 
       {p && <WhyItChanged key={`${view}-${days}`} view={view} days={days} />}
+    </div>
+  );
+}
+
+// Plain-language reading of the weekly chart: what each line means, how the latest weeks compare with
+// the weeks before, and a clear warning when Google clicks fall to zero and stay there (that is almost
+// always missing data or the site not being indexed, not real visitors disappearing).
+function ChartGuide({ labels, clicks, ai, questions }: { labels: string[]; clicks: number[]; ai: number[]; questions: number[] }) {
+  const n = clicks?.length || 0;
+  if (!n) return null;
+  const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + (Number(b) || 0), 0) / xs.length) : 0);
+  const last4 = avg(clicks.slice(-4));
+  const before4 = avg(clicks.slice(-8, -4));
+  let lastActive = -1;
+  for (let i = n - 1; i >= 0; i--) if ((Number(clicks[i]) || 0) > 0) { lastActive = i; break; }
+  const zeroWeeks = n - 1 - lastActive;
+  const flatlined = lastActive >= 0 && zeroWeeks >= 2;
+  const change = before4 ? Math.round(((last4 - before4) / before4) * 100) : null;
+  return (
+    <div className="my-3 space-y-2 text-sm">
+      {flatlined && (
+        <div className="rounded-md border border-red-500/40 bg-red-500/10 p-3">
+          <div className="font-medium text-red-700 dark:text-red-400">Google clicks have been 0 since the week of {labels[lastActive + 1]} ({zeroWeeks} weeks).</div>
+          <div className="mt-1">Real visitors rarely drop to exactly zero. This usually means one of two things: Search Console has no data for the site after that date (for example after the website was rebuilt and the property lost access), or Google cannot index the new website (a noindex tag, robots.txt blocking, or pages that changed address without redirects). Check Search Console &gt; Pages and URL inspection for the home page.</div>
+        </div>
+      )}
+      <ul className="list-disc space-y-0.5 pl-5 text-muted-foreground">
+        <li><span className="font-medium text-foreground">Blue line:</span> people who clicked your site in Google search. Last 4 weeks: about {last4} a week{change !== null ? ` (${change >= 0 ? '+' : ''}${change}% vs the 4 weeks before)` : ''}.</li>
+        <li><span className="font-medium text-foreground">Green line:</span> visits that came from AI tools (ChatGPT, Perplexity, Gemini, Copilot). Last 4 weeks: about {avg(ai.slice(-4))} a week.</li>
+        <li><span className="font-medium text-foreground">Red line:</span> clicks from question searches (what, how, why...). Last 4 weeks: about {avg(questions.slice(-4))} a week.</li>
+        <li>The dashed line marks where the selected period starts; hover a point for that week&apos;s numbers.</li>
+      </ul>
     </div>
   );
 }
