@@ -172,7 +172,7 @@ async function blogAnalytics(inputUrl, { days = 28, keyword = '' }: any = {}) {
       kpi('Conversions (GA4)', convN, convB),
     ],
     series: {
-      labels: buckets.map((b) => b.start.slice(5)),
+      labels: buckets.map((b) => b.start), // full dates: the chart shows "12 Sep" and the week "12 Sep - 18 Sep 2026"
       clicks: bucketSum(days_, buckets, (r) => r.clicks),
       impressions: bucketSum(days_, buckets, (r) => r.impressions),
       visits: bucketSum(ga, buckets, (r) => r.sessions),

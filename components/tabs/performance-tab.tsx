@@ -66,6 +66,23 @@ export function Kpis({ kpis }: { kpis: any[] }) {
 
 // Weekly line chart. The dashed line marks where "this period" starts, so the left part of the
 // graph is the previous period for comparison.
+// A week label (YYYY-MM-DD, or the older MM-DD) as a short date for the axis ('12 Sep') and the whole
+// week for the tooltip ('12 Sep - 18 Sep 2026').
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function weekDate(l: any): Date | null {
+  const m = /^(?:(\d{4})-)?(\d{2})-(\d{2})$/.exec(String(l || ''));
+  if (!m) return null;
+  return new Date(Date.UTC(m[1] ? Number(m[1]) : new Date().getUTCFullYear(), Number(m[2]) - 1, Number(m[3])));
+}
+const shortDay = (d: Date) => `${d.getUTCDate()} ${MON[d.getUTCMonth()]}`;
+export const axisDate = (l: any) => { const d = weekDate(l); return d ? shortDay(d) : String(l); };
+export const weekRange = (l: any) => {
+  const d = weekDate(l);
+  if (!d) return String(l);
+  const e = new Date(d.getTime() + 6 * 86400000);
+  return `${shortDay(d)} - ${shortDay(e)} ${e.getUTCFullYear()}`;
+};
+
 export function LineChart({ title, labels, series, splitAt }: { title: string; labels: string[]; series: { name: string; values: number[] }[]; splitAt: number }) {
   const config: ChartConfig = {};
   series.forEach((s, k) => {
@@ -87,9 +104,9 @@ export function LineChart({ title, labels, series, splitAt }: { title: string; l
       <ChartContainer config={config} className="aspect-auto h-[260px] w-full" aria-label={title} role="img">
         <ReLineChart data={data} margin={{ left: 4, right: 12, top: 16 }}>
           <CartesianGrid strokeOpacity={0.5} />
-          <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={8} interval={1} />
+          <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={8} interval={1} tickFormatter={axisDate} />
           <YAxis tickLine={false} axisLine={false} width={48} tickFormatter={(v) => fmt(v)} domain={[0, (max: number) => Math.max(1, max)]} />
-          <ChartTooltip content={<ChartTooltipContent labelFormatter={(l) => `Week of ${l}`} />} />
+          <ChartTooltip content={<ChartTooltipContent labelFormatter={(l) => weekRange(l)} />} />
           <ChartLegend verticalAlign="top" content={<ChartLegendContent />} />
           {showSplit && (
             <ReferenceLine
@@ -461,7 +478,7 @@ function ChartGuide({ labels, clicks, ai, questions }: { labels: string[]; click
     <div className="my-3 space-y-2 text-sm">
       {flatlined && (
         <div className="rounded-md border border-red-500/40 bg-red-500/10 p-3">
-          <div className="font-medium text-red-700 dark:text-red-400">Google clicks have been 0 since the week of {labels[lastActive + 1]} ({zeroWeeks} weeks).</div>
+          <div className="font-medium text-red-700 dark:text-red-400">Google clicks have been 0 since {weekRange(labels[lastActive + 1]).split(' - ')[0]} {weekDate(labels[lastActive + 1])?.getUTCFullYear() ?? ''} ({zeroWeeks} weeks). Last week with clicks: {weekRange(labels[lastActive])}.</div>
           <div className="mt-1">Real visitors rarely drop to exactly zero. This usually means one of two things: Search Console has no data for the site after that date (for example after the website was rebuilt and the property lost access), or Google cannot index the new website (a noindex tag, robots.txt blocking, or pages that changed address without redirects). Check Search Console &gt; Pages and URL inspection for the home page.</div>
         </div>
       )}

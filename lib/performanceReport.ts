@@ -109,7 +109,9 @@ function contentStats(posts) {
 async function gatherPerformance(days = 28) {
   const w = windows(days);
   const buckets = weekBuckets(w.end, w.weeks);
-  const labels = buckets.map((b) => b.start.slice(5));
+  // Full dates (YYYY-MM-DD, each week's first day): the charts show them as '12 Sep' and the week as
+  // '12 Sep - 18 Sep 2026', so the day a number changed is easy to read.
+  const labels = buckets.map((b) => b.start);
   const errors: any = {};
   const safe = async (name, fn) => {
     try {
