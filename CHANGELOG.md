@@ -4,6 +4,9 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 `main`. Format: `- (part) what changed and what it means for the work`, where the part is the one it
 affects most: writer, fact-check, ops, seo, publisher, social.
 
+## 2026-11-30
+- (ops) Training (owner): a daily lesson locks again. On every training day the laptop opens SEB and stays locked (and the dashboard waits) until today's lesson is read or today's test is submitted. A lesson or test made after 13:00 IST still does not lock that day.
+
 ## 2026-11-29
 - (seo) Microsoft Clarity card: rage clicks, dead clicks and JS errors now show the sessions that actually had them (and the %), not the total session count Clarity returns alongside.
 - (ops) DNS fallback also asks DNS over HTTPS (Cloudflare, then Google): the server's network filters plain DNS for tracking domains (Clarity, Google Analytics), which DNS over HTTPS still answers.
