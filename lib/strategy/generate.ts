@@ -29,7 +29,15 @@ The channels that carry the pillars:
 - SEO: ${CORE_OBJECTIVE.channels[0].meaning}
 - AEO: ${CORE_OBJECTIVE.channels[1].meaning}
 - GEO: ${CORE_OBJECTIVE.channels[2].meaning}
-All three channels and all three pillars get real focus every month. The company name, the landing
+- SXO (search experience): the visit that search brings must succeed. The reader lands, recognises
+  their situation, gets the answer and takes the next step. Measure it with the data in "sxoSignals":
+  organic landing pages with sessions, engagement rate and conversions (GA4), pages with traffic but no
+  conversions, Search Console pages with high impressions and low CTR (title and answer do not match the
+  search), Microsoft Clarity (rage clicks, dead clicks, scroll depth, quick backs) and PageSpeed mobile
+  scores. SXO fixes are page changes: match the format to the search intent, answer in the first two
+  paragraphs, decision tables, a records checklist, a clear CTA for the reader's decision, readable for a
+  founder, fast on mobile.
+All channels and all three pillars get real focus every month. The company name, the landing
 pages and the service pages must win the top results for every related search: brand searches,
 service searches, and the questions buyers ask. Build the month around the pillars: about 40% of blogs
 mainly for Visibility, 30% for Traction and 30% for Conversion (buyer-intent topics that name a
@@ -68,10 +76,39 @@ DATA RULES (strict):
   automatically to that domain. If you have no real domains for a method, leave that method out.
 - No em dashes anywhere.
 
+ANALYSE EVERYTHING, THEN EXPLAIN (strict):
+- Read every number in the data (report, Search Console, GA4, Clarity, PageSpeed, SE Ranking, AI
+  visibility, Zoho leads) before choosing. In summary.reasoning.evidence give 4-8 data points, each as
+  "metric (source, period): value -> what it means for this month".
+- summary.reasoning.whyThisStrategy: why this strategy type and focus, in 3-6 plain sentences tied to the
+  evidence. Name the trade-off (what we are not doing this month and why).
+- summary.reasoning.changesFromLastMonth: compare with "previousPlan" (when present). For each real
+  change (focus, strategy type, pillar mix, topics, channels, cadence) give what changed, why (the data),
+  and what it will change in practice (which pages, which numbers should move, what the team will see).
+  If there was no previous plan, say so in one row.
+- sxo.items: 3-10 pages from sxoSignals with a measured problem. For each: the page, the signal (the
+  number and source), the problem, the fix, the expected effect, and who does it (content team or
+  developer). Never invent a page or a number.
+- teamChangesReview: judge each meaningful change in "teamChanges" and "teamContentEdits" made by the
+  admin or a manager (strategy edits, rejected or rescheduled blogs, settings, keywords, blog edits).
+  For each: when, who, what changed, verdict ("good", "partly right" or "risky"), why (against the data,
+  search intent, accuracy and the playbook), its effect on rankings, AI citations, the reader or the
+  schedule, and a one-line lesson. Be honest and specific: agree when the change is right, say plainly
+  when it is risky and what to do instead. Skip trivial changes. Empty list if there are none.
+- lessons: 3-8 one-sentence lessons (starting with a verb) learned from the data, the team's changes and
+  last month's results, that future strategies and blogs should follow. Only what the evidence shows.
+- upcomingContent: 4-8 topics for the month AFTER this one (a pipeline, not scheduled yet), each with
+  title, main keyword, suggested month and why (the data or trend that makes it worth planning now).
+
 Return ONLY JSON between ===JSON=== and ===END=== with this shape:
 {
  "summary": { "focus": "one line", "pillars": { "Visibility": "this month's aim and how", "Traction": "...", "Conversion": "..." }, "strategyType": "e.g. Recovery | Growth | Authority | Defend and expand",
-   "whyThisType": "based on last month's report numbers", "declineNotes": { "SEO|AEO|GEO": { "whyFell": "", "howFixed": "" } } },
+   "whyThisType": "based on last month's report numbers", "declineNotes": { "SEO|AEO|GEO": { "whyFell": "", "howFixed": "" } },
+   "reasoning": { "whyThisStrategy": "", "evidence": ["metric (source, period): value -> meaning"], "changesFromLastMonth": [ { "change": "", "why": "", "effect": "" } ] } },
+ "sxo": { "items": [ { "page": "", "signal": "", "problem": "", "fix": "", "expectedEffect": "", "owner": "content team|developer" } ] },
+ "teamChangesReview": [ { "when": "", "who": "", "change": "", "verdict": "good|partly right|risky", "why": "", "effect": "", "lesson": "" } ],
+ "lessons": [ "" ],
+ "upcomingContent": [ { "title": "", "mainKeyword": "", "suggestedMonth": "", "why": "" } ],
  "included": [ { "item": "", "tags": ["SEO"] } ],
  "keywords": [ { "keyword": "", "intent": "informational|commercial|comparison", "serpFeature": "featured snippet|PAA|AI Overview|local pack|none",
    "tags": [], "pillar": "Visibility|Traction|Conversion", "businessValue": 0, "blogTitle": "", "newOrRefresh": "new|refresh", "refreshUrl": "", "focusService": "", "cluster": "" } ],
@@ -272,7 +309,16 @@ export async function buildPlan(ai, inputs, period, window = windowOf(period)) {
       strategyType: ai.summary?.strategyType || '',
       whyThisType: ai.summary?.whyThisType || '',
       declineNotes: ai.summary?.declineNotes || {},
+      reasoning: {
+        whyThisStrategy: String(ai.summary?.reasoning?.whyThisStrategy || ''),
+        evidence: (Array.isArray(ai.summary?.reasoning?.evidence) ? ai.summary.reasoning.evidence : []).map(String).slice(0, 12),
+        changesFromLastMonth: (Array.isArray(ai.summary?.reasoning?.changesFromLastMonth) ? ai.summary.reasoning.changesFromLastMonth : []).slice(0, 15).map((c) => ({ change: String(c?.change || ''), why: String(c?.why || ''), effect: String(c?.effect || '') })),
+      },
     },
+    sxo: { items: (ai.sxo?.items || []).slice(0, 15).map((x) => ({ page: String(x?.page || ''), signal: String(x?.signal || ''), problem: String(x?.problem || ''), fix: String(x?.fix || ''), expectedEffect: String(x?.expectedEffect || ''), owner: String(x?.owner || '') })) },
+    teamChangesReview: (Array.isArray(ai.teamChangesReview) ? ai.teamChangesReview : []).slice(0, 30).map((r) => ({ when: String(r?.when || ''), who: String(r?.who || ''), change: String(r?.change || ''), verdict: ['good', 'partly right', 'risky'].includes(String(r?.verdict)) ? String(r.verdict) : 'partly right', why: String(r?.why || ''), effect: String(r?.effect || ''), lesson: String(r?.lesson || '') })),
+    lessons: (Array.isArray(ai.lessons) ? ai.lessons : []).map(String).filter((l) => l.length > 15).slice(0, 8),
+    upcomingContent: (Array.isArray(ai.upcomingContent) ? ai.upcomingContent : []).slice(0, 10).map((u) => ({ title: String(u?.title || ''), mainKeyword: String(u?.mainKeyword || ''), suggestedMonth: String(u?.suggestedMonth || ''), why: String(u?.why || '') })),
     included: (ai.included || []).map((x) => ({ item: x.item, tags: TAGS(x.tags) })),
     keywords,
     blogPlan: {
@@ -352,10 +398,19 @@ export async function generateStrategy({ window = strategyWindow(), actor = 'Mon
         searchCompetitors: snapshot.analysis.searchCompetitors,
         candidates: snapshot.analysis.candidates,
       } : 'DATA MISSING: site analysis',
+      // Search experience (SXO): how visits from search behave on the page.
+      sxoSignals: {
+        organicLandingPages: snapshot?.monthOverMonth?.organicLandingPages || 'DATA MISSING: GA4 organic landing pages',
+        trafficButNoConversions: snapshot?.monthOverMonth?.trafficButNoConversions || [],
+        organicSessionsChangePct: snapshot?.monthOverMonth?.organic?.sessionsPct ?? null,
+        lowCtrPages: snapshot?.analysis?.strikingDistance?.clickProblems || [],
+        clarity: snapshot?.clarity || (snapshot?.clarityError ? `DATA MISSING: Clarity (${snapshot.clarityError})` : 'DATA MISSING: Clarity'),
+        pageSpeedMobile: snapshot?.pageSpeed ? { url: snapshot.pageSpeed.url, scores: snapshot.pageSpeed.scores, lab: snapshot.pageSpeed.labMetrics, realUsers: snapshot.pageSpeed.fieldData } : `DATA MISSING: PageSpeed${snapshot?.pageSpeedError ? ` (${snapshot.pageSpeedError})` : ''}`,
+      },
     };
     const { lessonsBlock } = await import('../lessons');
     return {
-      system: systemPrompt(siteUrl) + (await lessonsBlock()),
+      system: systemPrompt(siteUrl) + (await lessonsBlock()) + (await import('../agentMemory').then(async (m) => { const r = await m.recall('strategy', { limit: 20, kinds: ['lesson', 'mistake', 'preference'] }); return r ? `\n\nWHAT EARLIER STRATEGIES LEARNED (follow it where the data still supports it):\n${r}` : ''; }).catch(() => '')),
       messages: [{ role: 'user', content: `Build the strategy for the 30 days from ${window.start} to ${window.end} (${period}). Targets are for these 30 days. Data (JSON):\n${JSON.stringify(payload).slice(0, 180000)}` }],
     };
   });
@@ -418,6 +473,9 @@ export async function generateStrategy({ window = strategyWindow(), actor = 'Mon
   };
   const row = rowId ? await prisma.seo_strategies.update({ where: { id: rowId }, data }) : await prisma.seo_strategies.create({ data });
   await activity.log('strategy.generated', { entityType: 'seo_strategy', entityId: row.id, details: `${period}: ${validation.errors.length} validation error(s)`, actor });
+  // What this run learned (from the data and the team's changes) is kept for the next strategies.
+  const { remember } = await import('../agentMemory');
+  for (const l of plan.lessons || []) await remember({ agent: 'strategy', kind: 'lesson', title: l.slice(0, 150), body: l, source: 'strategy', sourceRef: `strategy:${row.id}` }).catch(() => {});
   onProgress?.('Done', 100);
   return row.id;
 }

@@ -268,6 +268,42 @@ export async function gatherStrategyInputs({ onStep }: any = {}) {
     out.missing.push('backlink gap (no competitors found: the site analysis returned no Google competitors, and none are typed in Settings)');
   }
 
+  // What the admin and managers changed in the last 35 days (strategy edits, schedule decisions,
+  // settings, keywords, blog edits on the dashboard and the live site), so the strategy can judge each
+  // change, say what it changes and learn from it. People only (actor_email set), never automatic work.
+  await onStep?.("Reading the team's changes", 0.9);
+  try {
+    const since = new Date(Date.now() - 35 * 86400000).toISOString().slice(0, 19).replace('T', ' ');
+    const WANTED = /^(strategy\.|schedule\.|settings\.|skill\.edited|keywords\.|draft\.(edited|creative_uploaded)|site\.(live_edit|author_changed)|assistant\.site_change|manual\.|fact\.status_changed)/;
+    const acts = await prisma.activity_log.findMany({ where: { created_at: { gte: since }, actor_email: { not: null } }, orderBy: { id: 'desc' }, take: 400, select: { action: true, details: true, actor: true, created_at: true } });
+    out.teamChanges = acts
+      .filter((a) => WANTED.test(a.action))
+      .slice(0, 60)
+      .map((a) => ({ when: a.created_at, who: a.actor, action: a.action, details: String(a.details || '').slice(0, 300) }));
+    const edits = await prisma.content_changes.findMany({ where: { created_at: { gte: since }, changed_pct: { gte: 2 } }, orderBy: { id: 'desc' }, take: 30, select: { kind: true, actor: true, title: true, summary: true, changed_pct: true, created_at: true } });
+    out.teamContentEdits = edits.map((e) => ({ when: e.created_at, who: e.actor || 'someone', kind: e.kind, blog: e.title || '', changedPct: e.changed_pct, summary: String(e.summary || '').slice(0, 300) }));
+  } catch (e: any) {
+    out.missing.push(`team changes (${e.message})`);
+  }
+  // Last month's approved plan, so the new strategy can say what changed and why.
+  try {
+    const prev = await prisma.seo_strategies.findFirst({ where: { status: 'approved', plan_json: { not: null } }, orderBy: { id: 'desc' }, select: { period: true, plan_json: true } });
+    if (prev) {
+      const pj = JSON.parse(prev.plan_json);
+      out.previousPlan = {
+        period: prev.period,
+        focus: pj.summary?.focus || '',
+        strategyType: pj.summary?.strategyType || '',
+        whyThisType: pj.summary?.whyThisType || '',
+        pillars: pj.summary?.pillars || {},
+        blogs: (pj.blogPlan?.calendar || []).map((b) => ({ title: b.title, keyword: b.mainKeyword, status: b.status || '' })).slice(0, 40),
+        targets: pj.targets || [],
+      };
+    } else out.previousPlan = null;
+  } catch (e: any) {
+    out.missing.push(`previous plan (${e.message})`);
+  }
+
   out.usedKeywords = (await prisma.strategy_keywords.findMany({ select: { keyword: true, period: true } })).map((k) => `${k.keyword} (${k.period})`);
   out.focusServices = String((await settings.get('focus_services')) || '').split(/\n|;/).map((s) => s.trim()).filter(Boolean);
   out.reportErrors = perf?.errors || {};

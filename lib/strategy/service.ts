@@ -124,16 +124,19 @@ export async function editSection(id: number, section: string, value: any, revie
   if (section === 'blogPlan') fillPublishDates(plan);
   const validation = await revalidate(plan);
   const version = (row.version || 1) + 1;
+  let reviewAfter = 0;
   await prisma.$transaction(async (tx) => {
     await tx.seo_strategies.update({ where: { id }, data: { plan_json: JSON.stringify(plan), validation: JSON.stringify(validation), version } });
     await tx.strategy_edits.create({ data: { strategy_id: id, reviewer, section, old_value: JSON.stringify(oldValue ?? null), new_value: JSON.stringify(value ?? null), version } });
     if (approved) {
-      await tx.strategy_changes.create({ data: { strategy_id: id, what: `Edited section "${section}" (version ${version})`, why: String(why).trim(), approved_by: reviewer } });
+      const ch = await tx.strategy_changes.create({ data: { strategy_id: id, what: `Edited section "${section}" (version ${version})`, why: String(why).trim(), approved_by: reviewer } });
+      reviewAfter = ch.id;
       if (section === 'blogPlan') await syncCalendar(tx, id, row.period, plan.blogPlan?.calendar || []);
       if (section === 'backlinks') await syncBacklinks(tx, id, plan.backlinks || []);
     }
   });
   if (approved) trackStrategyKeywords(id);
+  if (reviewAfter) void reviewStrategyChange(reviewAfter).catch((e: any) => console.error('Strategy change review failed:', e.message));
   await activity.log(approved ? 'strategy.changed' : 'strategy.edited', { entityType: 'seo_strategy', entityId: id, details: `Section ${section}, version ${version}${approved ? `: ${why}` : ''}`, actor: reviewer });
   return strategyView(await prisma.seo_strategies.findUnique({ where: { id } }));
 }
@@ -293,9 +296,58 @@ export async function logStrategyChange(id: number, { what, why }: any, approved
   if (!what?.trim() || !why?.trim()) throw Object.assign(new Error('Say what changed and why.'), { status: 400 });
   const row = await prisma.seo_strategies.findUnique({ where: { id } });
   if (row?.status !== 'approved') throw Object.assign(new Error('Strategy changes apply to an approved strategy.'), { status: 409 });
-  await prisma.strategy_changes.create({ data: { strategy_id: id, what: what.trim(), why: why.trim(), approved_by: approvedBy } });
+  const ch = await prisma.strategy_changes.create({ data: { strategy_id: id, what: what.trim(), why: why.trim(), approved_by: approvedBy } });
   await activity.log('strategy.changed', { entityType: 'seo_strategy', entityId: id, details: what.trim(), actor: approvedBy });
+  void reviewStrategyChange(ch.id).catch((e: any) => console.error('Strategy change review failed:', e.message));
   return strategyView(row);
+}
+
+// An honest second opinion on a change the admin or a manager made to an approved strategy: is it
+// right, why, what it will change (rankings, AI citations, the reader, the schedule), and a better
+// option when it is risky. Runs in the background right after the change is logged; no web search,
+// only the plan and the change. The lesson is kept in the strategy's memory for the next strategies.
+export async function reviewStrategyChange(changeId: number, ask?: any) {
+  const ch = await prisma.strategy_changes.findUnique({ where: { id: changeId } });
+  if (!ch || ch.review) return null;
+  const row = await prisma.seo_strategies.findUnique({ where: { id: ch.strategy_id } });
+  const plan = (() => { try { return JSON.parse(row?.plan_json || '{}'); } catch { return {}; } })();
+  const brief = {
+    period: plan.period,
+    focus: plan.summary?.focus,
+    strategyType: plan.summary?.strategyType,
+    why: plan.summary?.reasoning?.whyThisStrategy || plan.summary?.whyThisType,
+    pillars: plan.summary?.pillars,
+    targets: plan.targets,
+    blogs: (plan.blogPlan?.calendar || []).map((b: any) => `${b.title} [${b.mainKeyword}]`).slice(0, 30),
+  };
+  // A section edit: show the reviewer what was there before and after.
+  const ver = Number((String(ch.what).match(/\(version (\d+)\)/) || [])[1] || 0);
+  const edit = ver ? await prisma.strategy_edits.findFirst({ where: { strategy_id: ch.strategy_id, version: ver }, orderBy: { id: 'desc' } }) : null;
+  const detail = edit ? `\nSection: ${edit.section}\nBefore: ${String(edit.old_value || '').slice(0, 5000)}\nAfter: ${String(edit.new_value || '').slice(0, 5000)}` : '';
+  const callAi = ask || (await import('../anthropic')).callClaude;
+  const { text } = await callAi(
+    `You review changes that the admin or a manager makes to USAIndiaCFO's approved monthly SEO, AEO, GEO and SXO strategy (US-India cross-border tax and finance, YMYL). Judge the change honestly against the plan's data and goals, search intent, accuracy and the reader's experience. Agree when it is right; say plainly when it is risky and what to do instead. Plain English, no em dashes. Reply ONLY JSON between ===JSON=== and ===END===: {"verdict": "good" | "partly right" | "risky", "why": "2-3 sentences", "effect": "what it will change in practice: which pages, which numbers, the schedule, the reader", "betterOption": "only when partly right or risky, else empty", "lesson": "one sentence starting with a verb, for future strategies"}`,
+    [{ role: 'user', content: `PLAN\n${JSON.stringify(brief).slice(0, 12000)}\n\nCHANGE\nWhat: ${ch.what}\nWhy (as given): ${ch.why}\nBy: ${ch.approved_by}${detail}` }],
+    undefined,
+    { maxUses: 0, effort: 'medium', model: process.env.STRATEGY_REVIEW_MODEL || 'claude-sonnet-5-5', feature: 'strategy' }
+  );
+  const m = String(text || '').match(/===JSON===([\s\S]*?)===END===/);
+  let j: any = null;
+  try { j = JSON.parse((m ? m[1] : text).trim()); } catch { j = null; }
+  if (!j) return null;
+  const review = {
+    verdict: ['good', 'partly right', 'risky'].includes(String(j.verdict)) ? String(j.verdict) : 'partly right',
+    why: String(j.why || '').slice(0, 800),
+    effect: String(j.effect || '').slice(0, 800),
+    betterOption: String(j.betterOption || '').slice(0, 600),
+    lesson: String(j.lesson || '').slice(0, 300),
+  };
+  await prisma.strategy_changes.update({ where: { id: ch.id }, data: { review: JSON.stringify(review) } });
+  if (review.lesson.length > 15) {
+    const { remember } = await import('../agentMemory');
+    await remember({ agent: 'strategy', kind: 'lesson', title: review.lesson.slice(0, 150), body: `${review.lesson} (from a ${review.verdict} change: ${ch.what.slice(0, 200)})`, source: 'strategy-change', sourceRef: `strategy_change:${ch.id}` }).catch(() => {});
+  }
+  return review;
 }
 
 // Broken links from a Screaming Frog links export ("All Outlinks" / "All Inlinks": Source,

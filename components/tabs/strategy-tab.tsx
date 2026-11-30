@@ -515,6 +515,83 @@ export function StrategyView({ s, onChanged, active = true }: { s: any; onChange
         </div>
       </Section>
 
+      {/* Why this strategy, and what changed from last month */}
+      {(p.summary?.reasoning?.whyThisStrategy || p.summary?.reasoning?.evidence?.length > 0 || p.summary?.reasoning?.changesFromLastMonth?.length > 0) && (
+        <Section title="Why this strategy, and what changes" description="The reasoning behind this month's plan, the data it rests on, and what is different from last month's plan.">
+          <div className="space-y-3 text-sm">
+            {p.summary.reasoning.whyThisStrategy && <div className="whitespace-pre-wrap">{p.summary.reasoning.whyThisStrategy}</div>}
+            {p.summary.reasoning.evidence?.length > 0 && (
+              <div>
+                <div className="font-semibold">The data behind it</div>
+                <ul className="ml-5 list-disc">{p.summary.reasoning.evidence.map((e: string, i: number) => <li key={i}>{e}</li>)}</ul>
+              </div>
+            )}
+            {p.summary.reasoning.changesFromLastMonth?.length > 0 && (
+              <div className="overflow-x-auto">
+                <div className="font-semibold">What changed from last month, and what it will change</div>
+                <table className="mt-1 w-full text-left text-sm">
+                  <thead><tr className="border-b"><th className="p-1">Change</th><th className="p-1">Why</th><th className="p-1">What it will change</th></tr></thead>
+                  <tbody>{p.summary.reasoning.changesFromLastMonth.map((c: any, i: number) => <tr key={i} className="border-b align-top"><td className="p-1">{c.change}</td><td className="p-1">{c.why}</td><td className="p-1">{c.effect}</td></tr>)}</tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </Section>
+      )}
+
+      {/* SXO: search experience */}
+      {p.sxo?.items?.length > 0 && (
+        <Section title="SXO: search experience" description="Pages where visits from search do not succeed (low engagement, no conversions, low click-through, rage or dead clicks, slow on mobile), with the fix and what it should change.">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead><tr className="border-b"><th className="p-1">Page</th><th className="p-1">Signal (data)</th><th className="p-1">Problem</th><th className="p-1">Fix</th><th className="p-1">Expected effect</th><th className="p-1">Who</th></tr></thead>
+              <tbody>{p.sxo.items.map((x: any, i: number) => <tr key={i} className="border-b align-top"><td className="p-1 break-all">{x.page}</td><td className="p-1">{x.signal}</td><td className="p-1">{x.problem}</td><td className="p-1">{x.fix}</td><td className="p-1">{x.expectedEffect}</td><td className="p-1">{x.owner}</td></tr>)}</tbody>
+            </table>
+          </div>
+        </Section>
+      )}
+
+      {/* Review of the admin's and managers' changes */}
+      {Array.isArray(p.teamChangesReview) && (
+        <Section title="Review of the team's changes" description="Each meaningful change the admin or a manager made in the last 35 days: whether it was right, why, and what it changes.">
+          {p.teamChangesReview.length === 0 ? (
+            <div className="text-sm text-muted-foreground">No meaningful changes by the team in the last 35 days.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead><tr className="border-b"><th className="p-1">When</th><th className="p-1">Who</th><th className="p-1">Change</th><th className="p-1">Verdict</th><th className="p-1">Why</th><th className="p-1">What it changes</th><th className="p-1">Lesson</th></tr></thead>
+                <tbody>{p.teamChangesReview.map((r: any, i: number) => (
+                  <tr key={i} className="border-b align-top">
+                    <td className="p-1 whitespace-nowrap">{r.when}</td><td className="p-1">{r.who}</td><td className="p-1">{r.change}</td>
+                    <td className="p-1"><span className={`rounded px-1.5 py-0.5 text-xs font-medium ${r.verdict === 'good' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400' : r.verdict === 'risky' ? 'bg-red-500/15 text-red-700 dark:text-red-400' : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'}`}>{r.verdict}</span></td>
+                    <td className="p-1">{r.why}</td><td className="p-1">{r.effect}</td><td className="p-1">{r.lesson}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          )}
+        </Section>
+      )}
+
+      {/* What this strategy learned */}
+      {p.lessons?.length > 0 && (
+        <Section title="What we learned" description="Kept in the strategy's memory and used by the next strategies.">
+          <ul className="ml-5 list-disc text-sm">{p.lessons.map((l: string, i: number) => <li key={i}>{l}</li>)}</ul>
+        </Section>
+      )}
+
+      {/* Upcoming content for the month after */}
+      {p.upcomingContent?.length > 0 && (
+        <Section title="Upcoming content (the month after)" description="A pipeline for the next strategy, not scheduled yet.">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead><tr className="border-b"><th className="p-1">Title</th><th className="p-1">Main keyword</th><th className="p-1">Suggested month</th><th className="p-1">Why</th></tr></thead>
+              <tbody>{p.upcomingContent.map((u: any, i: number) => <tr key={i} className="border-b align-top"><td className="p-1">{u.title}</td><td className="p-1">{u.mainKeyword}</td><td className="p-1">{u.suggestedMonth}</td><td className="p-1">{u.why}</td></tr>)}</tbody>
+            </table>
+          </div>
+        </Section>
+      )}
+
       {/* 2 */}
       <Section title="2. What's included">
         <EditTable rows={p.included} editing={editing} onChange={(v) => upd('included', v)} cols={[{ key: 'item', label: 'Item', edit: 'text' }, { key: 'tags', label: 'Tag', edit: 'tags' }]} />
@@ -682,10 +759,25 @@ export function StrategyView({ s, onChanged, active = true }: { s: any; onChange
             <Input placeholder="Why" value={change.why} onChange={(e) => setChange({ ...change, why: e.target.value })} />
             <Button size="sm" disabled={!!busy || !change.what || !change.why} onClick={logChange}>Log strategy change</Button>
             {s.changes?.length > 0 && (
-              <DataTable head={['Date', 'What changed', 'Why', 'Approved by']}>
-                {s.changes.map((c: any) => (
-                  <tr key={c.id}><td className={TD_MUTED}>{fmtDate(c.created_at)}</td><td className={TD}>{c.what}</td><td className={TD}>{c.why}</td><td className={TD}>{c.approved_by}</td></tr>
-                ))}
+              <DataTable head={['Date', 'What changed', 'Why', 'Approved by', 'AI review: is it right, and what it changes']}>
+                {s.changes.map((c: any) => {
+                  const r = (() => { try { return c.review ? JSON.parse(c.review) : null; } catch { return null; } })();
+                  return (
+                    <tr key={c.id}>
+                      <td className={TD_MUTED}>{fmtDate(c.created_at)}</td><td className={TD}>{c.what}</td><td className={TD}>{c.why}</td><td className={TD}>{c.approved_by}</td>
+                      <td className={TD}>
+                        {r ? (
+                          <div className="space-y-1">
+                            <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${r.verdict === 'good' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400' : r.verdict === 'risky' ? 'bg-red-500/15 text-red-700 dark:text-red-400' : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'}`}>{r.verdict}</span>
+                            <div>{r.why}</div>
+                            {r.effect && <div><span className="text-muted-foreground">What it changes: </span>{r.effect}</div>}
+                            {r.betterOption && <div><span className="text-muted-foreground">Better option: </span>{r.betterOption}</div>}
+                          </div>
+                        ) : <span className="text-muted-foreground">Being reviewed (refresh in a minute)</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
               </DataTable>
             )}
           </div>
