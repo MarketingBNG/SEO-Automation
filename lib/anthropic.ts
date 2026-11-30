@@ -691,9 +691,9 @@ function parseBlogResponse(text) {
 }
 
 const WRITER_SEARCHES = () => Number(process.env.WRITER_MAX_SEARCHES) || 40;
-// Writer effort: 'high' is the usual sweet spot; the separate maximum-effort fact check guards the
-// facts. Set WRITER_EFFORT=max to make the writer think longer again.
-const WRITER_EFFORT = () => process.env.WRITER_EFFORT || 'high';
+// Writer effort: full capacity (owner, 30 Nov 2026: write and check the way the first runs did, before
+// the models were lowered). WRITER_EFFORT=high is the cheaper setting.
+const WRITER_EFFORT = () => process.env.WRITER_EFFORT || 'max';
 // A repair round already has all the research in the conversation, so it searches far less.
 const REPAIR_SEARCHES = () => Number(process.env.REPAIR_MAX_SEARCHES) || 12;
 const FACT_CHECK_SEARCHES = 60;
@@ -707,11 +707,12 @@ export function batchClaims(claims: string[], groups: number): string[][] {
   const size = Math.ceil(uniq.length / n) || 1;
   return Array.from({ length: n }, (_, i) => uniq.slice(i * size, (i + 1) * size)).filter((g) => g.length);
 }
-// The fact checker can run on a different (stronger) model than the writer. Default: the same top model.
-// Default: Haiku at low effort, made to follow the deep method below (FACT_CHECK_METHOD), so it
-// works the way the maximum-effort run did at a fraction of the cost. FACT_CHECK_EFFORT overrides.
-const FACT_CHECK_MODEL = () => process.env.FACT_CHECK_MODEL || 'claude-haiku-5-5';
-const FACT_CHECK_EFFORT = () => process.env.FACT_CHECK_EFFORT || 'low';
+// The fact checker: full capacity by default, the top model at maximum effort (the setting that found
+// 21 problems on draft #2), so a draft does not need a second fact check by hand (owner, 30 Nov 2026).
+// It still follows the deep method below (FACT_CHECK_METHOD). FACT_CHECK_MODEL / FACT_CHECK_EFFORT
+// override (for example claude-haiku-5-5 / low for the cheap setting).
+const FACT_CHECK_MODEL = () => process.env.FACT_CHECK_MODEL || 'claude-opus-5-5';
+const FACT_CHECK_EFFORT = () => process.env.FACT_CHECK_EFFORT || 'max';
 // K6: a second, different model checks every draft too. The rounds alternate between the two, so a
 // draft only passes when both models find nothing wrong in two checks in a row.
 const SECOND_CHECK_MODEL = () => {
@@ -784,7 +785,7 @@ const PER_CLAIM_PARALLEL = () => Math.max(1, Math.min(20, Number(process.env.FAC
 // Claims that share a topic are checked together, a few per request, so one official page read once
 // answers all of them (the deep checker's habit) instead of every claim searching for the same page.
 const CLAIMS_PER_GROUP = () => Math.max(1, Number(process.env.FACT_CHECK_GROUP_SIZE) || 5);
-const SEARCHES_PER_GROUP = () => Number(process.env.FACT_CHECK_GROUP_SEARCHES) || 4;
+const SEARCHES_PER_GROUP = () => Number(process.env.FACT_CHECK_GROUP_SEARCHES) || 8;
 
 // Lists every checkable claim in the article (no verdicts), up to MAX_CLAIMS, each with a short topic
 // and whether it needs a search (arithmetic, unit conversions and the article's own assumptions do not).
@@ -799,7 +800,7 @@ arithmetic, unit conversions and the article's own stated assumptions.
 Return ONLY JSON between ===JSON=== and ===END===: {"claims":[{"text":"...","topic":"...","search":true}]}`;
   const { text } = await callClaude(system, [{ role: 'user', content: `Title: ${result.title}\nMeta: ${result.meta}\n\n${result.content}` }], signal, {
     maxUses: 1,
-    effort: process.env.FACT_CHECK_LIST_EFFORT || 'high',
+    effort: process.env.FACT_CHECK_LIST_EFFORT || 'max',
     model,
     feature: 'fact-check',
   });
@@ -817,7 +818,7 @@ Return ONLY JSON between ===JSON=== and ===END===: {"claims":[{"text":"...","top
 }
 
 // Stronger model for the two whole-topic steps (the brief before the claim checks and the review after).
-const FACT_CHECK_BRIEF_MODEL = () => process.env.FACT_CHECK_BRIEF_MODEL || 'claude-sonnet-5-5';
+const FACT_CHECK_BRIEF_MODEL = () => process.env.FACT_CHECK_BRIEF_MODEL || 'claude-opus-5-5';
 
 // Topic brief, made once per article before the claim checks: what changed this year and in each
 // earlier year back to the oldest date the article mentions, the law and section/form numbers in force
@@ -840,7 +841,7 @@ End with SOURCES: each official page you read, with the key rule it states, so c
 Return ONLY the brief between ===BRIEF=== and ===END===.`;
   const { text } = await callClaude(system, [{ role: 'user', content: `Title: ${result.title}\nMeta: ${result.meta}\n\n${result.content}` }], signal, {
     maxUses: 15,
-    effort: 'high',
+    effort: 'max',
     model,
     feature: 'fact-check',
   });
@@ -864,7 +865,7 @@ Return ONLY JSON between ===JSON=== and ===END===:
 {"checks":[{"claim":"exact sentence or phrase","verdict":"incorrect|unverifiable","correction":"","source_url":""}]}`;
   const results = checks.map((c) => `- [${c.verdict}] ${c.claim}${c.correction ? ` | ${c.correction}` : ''}`).join('\n');
   const user = `BRIEF\n${brief}\n\nCLAIM RESULTS\n${results}\n\nARTICLE\nTitle: ${result.title}\nMeta: ${result.meta}\n\n${result.content}`;
-  const { text } = await callClaude(system, [{ role: 'user', content: user }], signal, { maxUses: 8, effort: 'high', model, feature: 'fact-check' });
+  const { text } = await callClaude(system, [{ role: 'user', content: user }], signal, { maxUses: 8, effort: 'max', model, feature: 'fact-check' });
   const m = text.match(/===JSON===([\s\S]*?)===END===/);
   try {
     const parsed = JSON.parse((m ? m[1] : text).trim().replace(/^```(?:json)?/, '').replace(/```$/, ''));
@@ -1140,7 +1141,7 @@ No em dashes. Return ONLY: ===TITLE===<title>===META===<meta description>===CONT
   let text = '';
   let note = '';
   for (let attempt = 1; attempt <= 3; attempt++) {
-    ({ text } = await callClaude(system, [{ role: 'user', content: user + note }], signal, { maxUses: 5, effort: 'high', model: FACT_CHECK_BRIEF_MODEL(), feature: 'fact-check' }));
+    ({ text } = await callClaude(system, [{ role: 'user', content: user + note }], signal, { maxUses: 5, effort: 'max', model: FACT_CHECK_BRIEF_MODEL(), feature: 'fact-check' }));
     if (!text.includes('===CONTENT===')) continue;
     const n = wordsOf(contentOf(text));
     if (n <= cap) break;
