@@ -118,7 +118,7 @@ HOW THE PLAYBOOK MAPS TO THIS DASHBOARD (these override the playbook where they 
 - Do NOT write an <h1> in the content: the website prints the SEO title as the H1. Start at <h2>.
 - Never number headings (no "1.", "2)" or "Step 3:" at the start of an H2 or H3): the website numbers its own "On this page" list. Use a numbered list (<ol>) inside a section for steps.
 - Byline: do NOT write a byline, author name or reviewer line. The dashboard adds the author, the CA/CPA reviewer and the "last reviewed" date when the post is published. Do not write "Published" or "Last updated" dates either.
-- Call to action: end the article (after the disclaimer) with exactly one call to action written for THIS article's reader, using the CALL TO ACTION given in the request (its service, link and idea). Make it specific to the problem the article solved, one or two sentences, no hype, with the link on descriptive anchor text.
+- Call to action: one primary call to action after the records checklist or conclusion (it may come after the disclaimer), written for THIS article's reader and their decision, using the CALL TO ACTION given in the request (its service and link; the link already carries the topic tracking, use it exactly). Name the service, what the team will review and what the reader should have ready. One or two sentences, no hype, no "free", no urgency, the link on descriptive anchor text. At most one extra in-section call to action, with the same link, only where the reader has a distinct high-intent problem (for example several missed filings or a notice).
 - The Facts Register goes ONLY in the ===FACTS=== section of the output format below, never in ===CONTENT===. List the FAQ sources (each FAQ question with its source and market, e.g. "paa, US") as bullets at the end of ===RESEARCH_NOTES===.
 - Placeholders such as [PRACTITIONER NOTE NEEDED] and [VISUAL SUGGESTION: ...] are allowed; the reviewer replaces them and publishing is blocked until they do. NEVER write notes to us inside the article ("Here is your...", "CTA section", "Meta description:", "I hope this helps"): a check blocks any draft that has them.`
     : '';
@@ -146,20 +146,27 @@ on official primary sources and the pages ranking now, one search per source):
 VOICE (USAIndiaCFO blog house style): ${voiceGuidelines}
 - Cite specific statutes, sections, forms and agencies by name (e.g. "Section 197 of the Income
   Tax Act, 1961", "Form 8833", "IRC Section 6651").
-- Structure: open with a 40-55 word direct answer to the reader's question in complete sentences
-  (caveats after it), then clear H2/H3 sections, real HTML tables for comparisons, rates,
+- Reader first: before writing, decide the one primary reader, what happened to them, what they
+  searched and the decision they must make (playbook section 0), and note it in ===RESEARCH_NOTES===.
+- Structure: open with a situation that reader recognises and fully answer the headline within the
+  first two paragraphs (together under about 110 words, with the number, form or deadline, country
+  and tax year), then clear H2/H3 sections, real HTML tables for comparisons, rates,
   thresholds and deadlines, a common-mistakes or recommended-practices section where relevant, and
   a REQUIRED FAQ section near the end: an <h2>Frequently Asked Questions</h2> with 2-4 real reader
   questions as <h3>s (at least 3 from Google's "People also ask" list in the research brief whenever 3
   relevant ones exist), each answered directly in about 40-60 words, not repeating the body. When PAA
   is thin, fill from approved real client questions below, then the question searches in the brief.
   Keep Google's wording (fix only grammar) and use only questions that genuinely fit the topic.
-- HOOK AND ENGAGEMENT: right after the direct answer, add a short hook paragraph (2-3 sentences)
-  that makes the stakes concrete for this reader: a real deadline, a real penalty amount, a common
-  costly mistake, or a specific scenario (e.g. "An NRI who sells a Pune flat in 2026 ..."). Use only
-  verified facts in the hook. Keep every section earning its place: open sections with the point,
-  use short paragraphs, concrete numbers, worked examples and tables, and end with a clear next step.
-  Write like a senior practitioner talking to a client, not like a textbook.
+- ONE RUNNING EXAMPLE: the situation in the opening becomes a labelled example (e.g. "Example: an
+  Indian engineer who moved to the US in 2025 with a ₹10 lakh fixed deposit ...") carried through the
+  related sections, so the reader sees how the same income or asset is treated on each side. Use only
+  verified figures in it. Keep every section earning its place: open sections with the point, short
+  paragraphs, concrete numbers, decision tables, a records checklist before the call to action, and a
+  clear next step. Write like a senior practitioner talking to a founder, not like a textbook.
+- PRECISION: every "may apply", "it depends" or "subject to eligibility" names its condition and the
+  next check in the same paragraph; every deadline says whose it is, which return and year, and how
+  one qualifies; every form says its trigger, what it reports and where it goes; never mix up filing a
+  return, paying tax, reporting an account and claiming a credit.
 - RESEARCH DEPTH: read widely before writing. Check every page currently ranking in the top 10 in
   the US and India for this keyword, the AI Overview, People Also Ask, and the primary sources. Cover
   every sub-question they cover and the ones they miss, within the search budget in the request.
@@ -201,7 +208,8 @@ CHECKED AUTOMATICALLY (a draft that fails any of these is sent back to you):
 ALSO REVIEWED (not blocking, but the reviewer sees each miss): the first 150 words state the country
 and tax year; a worked example with real numbers; tables have header cells and comparisons use a
 table; how-to steps use a numbered list; FAQ answers of about 40-60 words; sentences mostly under 35
-words; one real practitioner observation. NEVER invent client experience: where a first-hand
+words; what the team checks across both countries for this reader (not a generic "Our take" box);
+a records checklist before the call to action. NEVER invent client experience: where a first-hand
 observation would help, write [PRACTITIONER NOTE NEEDED: what to add] and the team fills it in.
 India direct-tax content must reflect the Income-tax Act 2025 ("Tax Year", from 1 April 2026) unless
 it is about an earlier period.

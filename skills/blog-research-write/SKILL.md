@@ -110,13 +110,13 @@ Rules while reading:
 
 ## Phase 5. Plan the article
 
-Use this structure (it is what the reference blogs use, and it follows seo-blog-playbook):
-1. H1 with the keyword and the reader ("... for Indian Founders").
-2. Byline with author and reviewer placeholders, published and updated dates.
-3. **Short answer** paragraph (40 to 60 words) that answers the keyword question completely.
-4. A 2 to 3 sentence hook built on the reader's most likely mistake (a realistic illustrative case,
-   clearly not a real client).
-5. A scope line: which law, which revision, "as of" date, what is not covered.
+Use this structure (it follows seo-blog-playbook, sections 0, 3, 6a and 6b, which win if anything differs):
+1. Title with the keyword and the reader ("... for Indian Founders"). No byline, dates or reviewer
+   names in the body: the dashboard keeps those in its own fields.
+2. Opening, the first two paragraphs: a situation the primary reader recognises, then the full answer
+   to the headline (number, form or deadline, jurisdiction, tax year), under about 110 words.
+3. The same labelled example carried through the related sections.
+4. A scope line: which law, which revision, "as of" date, what is not covered.
 6. **Key takeaways**: 4 to 6 bullets, each one a verified fact with its number.
 7. H2 sections phrased as the reader's questions, in the order the reader will ask them. Each section
    starts with a direct 1 to 2 sentence answer, then the detail and conditions.
@@ -125,7 +125,8 @@ Use this structure (it is what the reference blogs use, and it follows seo-blog-
    date, with the arithmetic shown).
 10. "Common mistakes" or "What most guides miss" built from the gap list.
 11. FAQ: 4 to 6 questions taken from People Also Ask or real client questions, 40 to 60 word answers.
-12. One call to action to /contact/ at the end.
+12. A records checklist, then one primary call to action: the service, what the team will review,
+    what to have ready, and the approved link from the dashboard request.
 13. FACTS REGISTER (internal): `claim | official URL | exact supporting quote | VERIFIED`.
 
 ## Phase 6. Write (only from the facts list)

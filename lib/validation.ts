@@ -310,11 +310,12 @@ async function validateDraft({ title, meta, content, facts, keyword, paaQuestion
     warnings.push(`Only ${h2Count} H2 section heading(s); a post this long reads better with one H2 per main subtopic.`);
   }
 
-  // Answer-first: the opening paragraph should be the direct answer, not a long preamble.
-  const firstPara = stripHtml(((content || '').match(/<p[^>]*>([\s\S]*?)<\/p>/i) || [])[1] || '');
-  const firstParaWords = firstPara ? firstPara.split(' ').length : 0;
-  if (firstParaWords > 60) {
-    warnings.push(`The opening paragraph is ${firstParaWords} words. Lead with a 40-55 word direct answer, then add context.`);
+  // Opening: a situation the reader recognises, and the headline answered within the first two
+  // paragraphs (together under about 110 words).
+  const openParas = [...(content || '').matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)].slice(0, 2).map((m) => stripHtml(m[1] || ''));
+  const openWords = openParas.join(' ').split(' ').filter(Boolean).length;
+  if (openWords > 130) {
+    warnings.push(`The first two paragraphs are ${openWords} words. Open with the reader's situation and answer the headline in about 110 words, then add detail.`);
   }
 
   const allLinks = links(content);
@@ -439,8 +440,18 @@ function craftChecks({ title, meta, content, keyword, plainText, wc, allLinks, i
 
   // Opening
   const firstP = stripHtml((html.match(/<p[^>]*>([\s\S]*?)<\/p>/i) || [])[1] || '');
-  if (CANNED_OPENER.test(firstP)) issues.push('The article opens with a canned hook ("In today\'s...", "Are you wondering...", "Imagine..."). Open with the direct answer.');
-  if (firstP && !FACT_TOKEN.test(firstP)) warnings.push('The opening answer has no concrete fact (a number, form, section, deadline or agency). Make it specific.');
+  if (CANNED_OPENER.test(firstP)) issues.push('The article opens with a canned hook ("In today\'s...", "Are you wondering...", "Imagine..."). Open with the reader\'s situation and the answer.');
+  const firstTwo = [...html.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)].slice(0, 2).map((m) => stripHtml(m[1] || '')).join(' ');
+  if (firstTwo && !FACT_TOKEN.test(firstTwo)) warnings.push('The first two paragraphs do not answer with a concrete fact (a number, form, section, deadline or agency). Answer the headline there.');
+  // A hedge must name its condition in the same paragraph.
+  for (const m of html.matchAll(/<(p|li|td)[^>]*>([\s\S]*?)<\/\1>/gi)) {
+    const para = stripHtml(m[2] || '');
+    if (/\b(may apply|it depends|subject to eligibility|depending on)\b/i.test(para) && !/\b(if|only|unless|when|where|provided|as long as|because)\b/i.test(para)) {
+      warnings.push(`A hedge without its condition: "${para.slice(0, 90)}...". Name the condition and the next check in the same paragraph.`);
+      break;
+    }
+  }
+  if (/<(h2|h3|strong|p)[^>]*>\s*Our take\b/i.test(html)) warnings.push('A generic "Our take" box: replace it with what the team checks across both countries for this reader, or remove it.');
   const beforeH2 = stripHtml(html.split(/<h2[\s>]/i)[0]);
   const introWords = beforeH2 ? beforeH2.split(' ').length : 0;
   if (introWords > 150) warnings.push(`There are ${introWords} words before the first H2; keep the introduction under about 150.`);
