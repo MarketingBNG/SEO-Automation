@@ -4,7 +4,7 @@
 // from the regular browser). After check-in it shows today's assigned lesson or test; Finish asks the
 // server to save completion and only navigates to the configured quit URL once the server confirms.
 // Google OAuth is never done here. No secret is in the URL.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { SEB_BUILD_TAG } from '@/lib/sebBuild';
 
@@ -38,6 +38,9 @@ async function fetchWithTimeout(url: string, opts: RequestInit, ms: number): Pro
   finally { clearTimeout(timer); }
 }
 
+// A typed question: marked 'written', or (older data) a question with no options to pick from.
+const isWritten = (q: any) => q?.kind === 'written' || !(q?.options || []).length;
+
 export default function SebPage() {
   const [today, setToday] = useState<Today | null>(null);
   const [needCheckIn, setNeedCheckIn] = useState(false);
@@ -46,6 +49,11 @@ export default function SebPage() {
   const [msg, setMsg] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [written, setWritten] = useState<Record<string, string>>({});
+  // Typing stats per typed answer, for the admin's review only (how the answer was produced: typed,
+  // or pasted in). The person does not see these.
+  const typing = useRef<Record<string, { keystrokes: number; backspaces: number; pastes: number; first: number; last: number }>>({});
+  const stat = (id: string) => (typing.current[id] ||= { keystrokes: 0, backspaces: 0, pastes: 0, first: 0, last: 0 });
+  const sig = useRef({ pastes: 0, switches: 0, awayMs: 0, awaySince: 0, started: 0 });
 
   // Load today's assignment. On a 401 (no session) show Check In; on an HTTP error, a non-JSON body, a
   // timeout, or a network failure show a clear error with Retry instead of an endless "Loading…".
@@ -85,6 +93,11 @@ export default function SebPage() {
       }
     })();
   }, [load]);
+
+  // The test's start time, for the admin's timing (set once a test is shown).
+  useEffect(() => {
+    if (today?.item?.kind === 'test' && !sig.current.started) sig.current.started = Date.now();
+  }, [today]);
 
   // Watchdog: if startup never reaches a lesson, the Check In screen, or an error within WATCHDOG_MS,
   // force the error/Retry screen. This covers any path where the startup chain neither resolves nor
@@ -140,7 +153,14 @@ export default function SebPage() {
       const body = today.item.kind === 'lesson'
         ? { kind: 'lesson', lessonId: today.item.id }
         // The server grades written answers from { text } (same shape the dashboard sends).
-        : { kind: 'test', testId: today.item.id, answers, written: Object.fromEntries(Object.entries(written).map(([id, text]) => [id, { text }])) };
+        : {
+          kind: 'test', testId: today.item.id, answers,
+          written: Object.fromEntries(Object.entries(written).map(([id, text]) => {
+            const t = typing.current[id];
+            return [id, { text, keystrokes: t?.keystrokes || 0, backspaces: t?.backspaces || 0, pastes: t?.pastes || 0, ms: t && t.first ? t.last - t.first : 0 }];
+          })),
+          signals: { pastes: sig.current.pastes, switches: sig.current.switches, awayMs: sig.current.awayMs + (sig.current.awaySince ? Date.now() - sig.current.awaySince : 0), ms: sig.current.started ? Date.now() - sig.current.started : 0 },
+        };
       const r = await fetchWithTimeout('/api/seb/finish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, today.item.kind === 'test' ? SUBMIT_TIMEOUT_MS : ACTION_TIMEOUT_MS);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { setMsg(j.error || `Could not save (HTTP ${r.status}). Try again.`); return; }
@@ -239,8 +259,21 @@ export default function SebPage() {
             {(item.questions || []).map((q: any, i: number) => (
               <div key={q.id} className="rounded-lg border border-slate-700 p-3">
                 <div className="text-sm font-medium">{i + 1}. {q.q}</div>
-                {q.kind === 'written' ? (
-                  <textarea value={written[q.id] || ''} onChange={(e) => setWritten((w) => ({ ...w, [q.id]: e.target.value }))} className="mt-2 w-full rounded border border-slate-600 bg-slate-900 px-2 py-1 text-sm" rows={3} />
+                {isWritten(q) ? (
+                  <>
+                    <div className="mt-1 text-xs text-sky-300">Type your answer below, in your own words.</div>
+                    <textarea
+                      value={written[q.id] || ''}
+                      onChange={(e) => { const t = stat(q.id); t.last = Date.now(); setWritten((w) => ({ ...w, [q.id]: e.target.value })); }}
+                      onKeyDown={(e) => { e.stopPropagation(); const t = stat(q.id); if (!t.first) t.first = Date.now(); t.keystrokes++; if (e.key === 'Backspace' || e.key === 'Delete') t.backspaces++; }}
+                      onPaste={() => { stat(q.id).pastes++; sig.current.pastes++; }}
+                      placeholder="Type your answer here"
+                      spellCheck
+                      autoComplete="off"
+                      className="mt-2 w-full rounded border border-slate-500 bg-slate-900 px-3 py-2 text-base text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                      rows={6}
+                    />
+                  </>
                 ) : (
                   <div className="mt-2 space-y-1">
                     {(q.options || []).map((o: string, oi: number) => (
@@ -256,7 +289,7 @@ export default function SebPage() {
           </div>
           {(() => {
             // Finish only when every question is answered (an option picked, or text typed).
-            const left = (item.questions || []).filter((q: any) => (q.kind === 'written' ? !String(written[q.id] || '').trim() : answers[q.id] === undefined)).length;
+            const left = (item.questions || []).filter((q: any) => (isWritten(q) ? !String(written[q.id] || '').trim() : answers[q.id] === undefined)).length;
             return (
               <>
                 <button disabled={busy || left > 0} onClick={finish} className="mt-5 w-full rounded-lg bg-emerald-500 px-4 py-2 font-medium disabled:opacity-50">{busy ? 'Submitting… (grading can take up to a minute)' : left > 0 ? `Answer all questions to finish (${left} left)` : 'Finish test'}</button>

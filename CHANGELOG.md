@@ -5,6 +5,7 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 affects most: writer, fact-check, ops, seo, publisher, social.
 
 ## 2026-11-30
+- (ops) Training tests: typed (written) questions now show a typing box again, in SEB and on the dashboard (the question type was being dropped when answers were hidden, so there was nowhere to type). The admin's test review now flags typed answers that look AI-written (pasted in, far fewer keystrokes than characters, or text that reads as AI-generated); the employee never sees this.
 - (ops) Training (owner): a daily lesson locks again. On every training day the laptop opens SEB and stays locked (and the dashboard waits) until today's lesson is read or today's test is submitted. A lesson or test made after 13:00 IST still does not lock that day.
 
 ## 2026-11-29

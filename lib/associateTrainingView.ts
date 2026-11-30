@@ -19,7 +19,9 @@ const prisma: any = prismaClient;
 
 export const pct = (t: { score: number | null; total: number }) => Math.round(((t.score || 0) / Math.max(1, t.total)) * 100);
 // Questions as the page may see them before the test is done: no answers, no explanations.
-const hidden = (qs: Question[]) => qs.map((q) => ({ id: q.id, q: q.q, options: q.options, repeat: Boolean(q.repeat), track: q.track || null }));
+// The kind is kept (not secret): without it a typed question shows as an option question with no
+// options, and there is nowhere to write the answer (SEB and the dashboard both read q.kind).
+const hidden = (qs: Question[]) => qs.map((q) => ({ id: q.id, q: q.q, options: q.options, kind: q.kind === 'written' ? 'written' : 'choice', repeat: Boolean(q.repeat), track: q.track || null }));
 const json = (s: string | null | undefined, fallback: any) => {
   try {
     return s ? JSON.parse(s) : fallback;

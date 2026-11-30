@@ -240,6 +240,8 @@ function Review({ test, meta }: { test: any; meta?: boolean }) {
   // Typed answers and their AI grades (the result object carries objects; the review endpoint strings).
   const wGrades = typeof test.written_grades === 'string' ? safeParse(test.written_grades) : test.writtenGrades || null;
   const wAns = typeof test.written === 'string' ? safeParse(test.written) : test.written || null;
+  // Typed answers the check marked as likely AI-written (admin or manager review only).
+  const aiLikely = meta ? Object.values(wGrades || {}).filter((g: any) => g?.ai?.level === 'likely').length : 0;
   // Questions left unanswered (no option picked, nothing typed): listed first so the reviewer sees them.
   const skipped = test.questions
     .map((q: any, i: number) => ({ q, i }))
@@ -255,8 +257,9 @@ function Review({ test, meta }: { test: any; meta?: boolean }) {
         </div>
       )}
       {meta && (
-        <div className={`rounded-md border p-2 text-xs ${isFlag ? 'border-red-500/50 bg-red-500/10' : 'bg-muted'}`}>
+        <div className={`rounded-md border p-2 text-xs ${isFlag || aiLikely ? 'border-red-500/50 bg-red-500/10' : 'bg-muted'}`}>
           <div>Time taken: {time || 'unknown'}</div>
+          {aiLikely > 0 && <div className="font-medium text-red-700 dark:text-red-400">AI-written check: {aiLikely} typed answer(s) likely AI-written. See each answer below.</div>}
           {sig ? (
             <div className={isFlag ? 'font-medium text-red-700 dark:text-red-400' : 'text-muted-foreground'}>
               Pastes: {sig.pastes} · Left the tab: {sig.switches} time(s){sig.awayMs ? ` · away ${fmtDur(sig.awayMs)}` : ''}{isFlag ? ' · possible outside help, check the answers' : ''}
@@ -280,7 +283,12 @@ function Review({ test, meta }: { test: any; meta?: boolean }) {
                 <div className="whitespace-pre-wrap"><span className="text-muted-foreground">{meta ? 'Their' : 'Your'} answer:</span> {a?.text ? a.text : <span className="text-muted-foreground">not answered</span>}</div>
                 {g && <div className={g.score >= 1 ? 'text-emerald-700 dark:text-emerald-400' : g.score >= 0.5 ? 'text-amber-700 dark:text-amber-400' : 'text-red-600'}>AI score: {g.score} of 1{g.reason ? ` — ${g.reason}` : ''}</div>}
                 <div className="text-muted-foreground"><span className="font-medium">Model answer:</span> {q.model}</div>
-                {meta && a && <div className="text-xs text-muted-foreground">Typed in {fmtDur(a.ms) ?? '—'} · {a.keystrokes ?? 0} keystrokes · {a.backspaces ?? 0} backspaces</div>}
+                {meta && a && <div className="text-xs text-muted-foreground">Typed in {fmtDur(a.ms) ?? '—'} · {a.keystrokes ?? 0} keystrokes · {a.backspaces ?? 0} backspaces{a.pastes ? ` · ${a.pastes} paste(s)` : ''}</div>}
+                {meta && g?.ai && (
+                  <div className={`text-xs font-medium ${g.ai.level === 'likely' ? 'text-red-700 dark:text-red-400' : g.ai.level === 'possible' ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'}`}>
+                    AI-written check: {g.ai.level === 'likely' ? 'likely AI-written' : g.ai.level === 'possible' ? 'possibly AI-written' : 'looks typed by the person'}{g.ai.why ? ` (${g.ai.why})` : ''}
+                  </div>
+                )}
               </div>
             </div>
           );

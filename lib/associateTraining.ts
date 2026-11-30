@@ -18,6 +18,7 @@ import * as activity from './activity';
 import { callClaude } from './anthropic';
 import { CreditPausedError } from './aiCredits';
 import { parseJson } from './strategy/generate';
+import { aiCheckFor, type AiCheck } from './aiWrittenCheck';
 import { getRecentTranscripts } from './fireflies';
 import { istDay, istHour } from './topics';
 import { onceADay, waitsForAi, AnotherRunGoing } from './onceADay';
@@ -375,7 +376,8 @@ async function scoresSinceChange(email: string, level: number) {
 }
 
 // The answer trail, AI-use signals and typed answers the page sends with a submitted test.
-export type TestMeta = { log?: unknown; signals?: unknown; written?: Record<string, { text?: string; keystrokes?: number; backspaces?: number; ms?: number; spelling?: number }> };
+export type TestMeta = { log?: unknown; signals?: unknown; written?: Record<string, { text?: string; keystrokes?: number; backspaces?: number; ms?: number; spelling?: number; pastes?: number }> };
+export { aiCheckFor, type AiCheck };
 
 // The AI grades one typed answer against the model answer and key points. Returns a 0, 0.5 or 1 score
 // and a one-line reason. On any failure it returns 0 with a note so the admin can review by hand.
@@ -390,9 +392,9 @@ export function gradeByKeyPoints(q: Question, answer: string): { score: number; 
   const share = hit / points.length;
   return { score: share >= 0.75 ? 1 : share >= 0.4 ? 0.5 : 0, reason: `Checked without AI: ${hit} of ${points.length} key points found.` };
 }
-async function gradeWritten(q: Question, answer: string, ask = callClaude): Promise<{ score: number; reason: string }> {
+async function gradeWritten(q: Question, answer: string, ask = callClaude): Promise<{ score: number; reason: string; ai?: AiCheck }> {
   if (!answer.trim()) return { score: 0, reason: 'No answer written.' };
-  const sys = `You grade a trainee's typed answer at USAIndiaCFO (US-India tax and compliance) against a model answer and its key points. Be strict but fair: reward a correct answer in the trainee's own words, do not reward vague answers or text copied from the question. Reply ONLY JSON between ===JSON=== and ===END===: {"score": 0 | 0.5 | 1, "reason": "one short line, and note clear spelling or grammar problems if any"}. 1 = the key points are covered and correct; 0.5 = partly correct or missing a key point; 0 = wrong, empty or off-topic.`;
+  const sys = `You grade a trainee's typed answer at USAIndiaCFO (US-India tax and compliance) against a model answer and its key points. Be strict but fair: reward a correct answer in the trainee's own words, do not reward vague answers or text copied from the question. Also judge, for the admin only, whether the answer looks written by an AI tool (ChatGPT and similar) rather than typed by a trainee in an exam: signs are polished, generic, structured text (headings, bullet lists, "In summary", "It is important to note"), perfect grammar with no personal phrasing, length far beyond what the question needs, or wording that closely mirrors a textbook. Short, plain or imperfect answers in the trainee's own words are not AI-written. Reply ONLY JSON between ===JSON=== and ===END===: {"score": 0 | 0.5 | 1, "reason": "one short line, and note clear spelling or grammar problems if any", "ai": "likely" | "possible" | "unlikely", "ai_why": "one short line"}. 1 = the key points are covered and correct; 0.5 = partly correct or missing a key point; 0 = wrong, empty or off-topic.`;
   const user = `Question: ${q.q}\nModel answer: ${q.model || ''}\nKey points a full answer needs: ${(q.points || []).join('; ')}\nTrainee's typed answer: ${answer.slice(0, 2000)}`;
   try {
     // Testing mode would send this to the Claude Code queue and the test submit (SEB Finish) would wait
@@ -402,7 +404,8 @@ async function gradeWritten(q: Question, answer: string, ask = callClaude): Prom
     const j = parseJson(text) || {};
     const raw = Number(j.score);
     const s = [0, 0.5, 1].includes(raw) ? raw : raw >= 0.75 ? 1 : raw >= 0.25 ? 0.5 : 0;
-    return { score: s, reason: String(j.reason || '').slice(0, 200) };
+    const lvl = ['likely', 'possible', 'unlikely'].includes(String(j.ai)) ? (String(j.ai) as AiCheck['level']) : null;
+    return { score: s, reason: String(j.reason || '').slice(0, 200), ...(lvl ? { ai: { level: lvl, why: String(j.ai_why || '').slice(0, 200) } } : {}) };
   } catch {
     return { score: 0, reason: 'Could not grade automatically; please review by hand.' };
   }
@@ -416,7 +419,7 @@ function cleanLog(log: unknown): { q: number; picks: { o: number; at: number }[]
   }));
 }
 // The typed answers and their keystroke stats, bounded and cleaned, for storage and the report.
-function cleanWrittenAnswers(w: Record<string, any>): Record<string, { text: string; keystrokes: number; backspaces: number; ms: number; spelling: number }> {
+function cleanWrittenAnswers(w: Record<string, any>): Record<string, { text: string; keystrokes: number; backspaces: number; ms: number; spelling: number; pastes: number }> {
   const out: Record<string, any> = {};
   for (const [id, v] of Object.entries(w || {}).slice(0, 40)) {
     if (!v || typeof v !== 'object') continue;
@@ -426,6 +429,7 @@ function cleanWrittenAnswers(w: Record<string, any>): Record<string, { text: str
       backspaces: num((v as any).backspaces, 1e5),
       ms: num((v as any).ms, 864e5),
       spelling: num((v as any).spelling, 9999),
+      pastes: num((v as any).pastes, 9999),
     };
   }
   return out;
@@ -490,14 +494,16 @@ export async function submitTest(email: string, testId: number, answers: Record<
     return { score: qaScore, total: questions.length, percent: Math.round((qaScore / Math.max(1, questions.length)) * 100), levelUp: false, levelDown: false, kind: 'qa', qa: true, questions, answers, writtenGrades: {}, written: meta?.written || {} };
   }
   let score = 0;
-  const writtenGrades: Record<string, { score: number; reason: string }> = {};
+  const writtenGrades: Record<string, { score: number; reason: string; ai?: AiCheck }> = {};
   try {
     for (const q of questions) {
       if (q.kind === 'written') {
         // Typed answer: graded by the AI against the model answer and key points.
         const typed = String(meta?.written?.[q.id]?.text || '').trim();
         const g = await gradeWritten(q, typed);
-        writtenGrades[q.id] = g;
+        // AI-written check for the admin's review (the person never gets their grades back).
+        const ai = aiCheckFor(typed, meta?.written?.[q.id], g.ai);
+        writtenGrades[q.id] = { score: g.score, reason: g.reason, ...(ai ? { ai } : {}) };
         score += g.score;
         continue;
       }
