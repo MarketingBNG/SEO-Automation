@@ -1,8 +1,12 @@
-# usaindiacfo.com: technical SEO, crawl, performance and security audit
+# usaindiacfo.com: website and hosting audit
+
+**What this report covers.** A full check of the live website on 30 November 2026: every one of its 354 pages (Google and AI crawler access, titles, links, schema), mobile and desktop speed, a load test, and passive security checks. It also includes the Hostinger hosting check (hPanel: PHP settings, logs, resource use, DNS, SSL, malware). The biggest problems are: Bing and Apple crawlers are blocked, the site returns 500 errors when several pages are requested at once (HTML is never cached and PHP errors are not even logged), the site runs on PHP 7.4 which stopped getting security updates in 2022, and blog pages are slow on mobile. Many basics are already right: sitemap, redirects, schema, titles, SSL and malware-clean hosting.
+
 
 Date: 30 November 2026 (tests run 07:18 to 07:50 UTC).
 Scope: every URL in the sitemaps plus every internal link found from the homepage. 354 URLs fetched, one row each in `urls.csv`.
 Method: GET and HEAD only. No login, no forms, no attack tools. Normal Chrome user agent. Crawl at 1 request per second.
+Hosting data: read from Hostinger hPanel on 30 November 2026 (read only, nothing changed). Access logs cover 23 Nov 17:30 IST to 30 Nov 12:47 IST (30,192 lines), with about 12 hours missing on 29 Nov.
 
 ## How to read this report
 
@@ -24,9 +28,12 @@ Method: GET and HEAD only. No login, no forms, no attack tools. Normal Chrome us
 | Structured data | 92/100 | JSON-LD on 335 of 335 pages, 0 parse errors, 0 errors and 0 warnings at validator.schema.org on 10 pages; small gaps only. |
 | Performance | 76/100 | Lighthouse mobile 85 to 99 and desktop 98 to 100, but mobile LCP is over 2.5 s on 6 of 9 pages and HTML is never cached at the CDN. |
 | Load capacity | 40/100 | At 8 parallel requests 20 of 80 (25%) blog requests returned HTTP 500; all worked when retried one by one. |
-| Security | 78/100 | Good headers, sensitive files blocked, secure session cookie; but CSP is only report-only, no security.txt, HSTS without includeSubDomains. |
+| Security | 62/100 | Good headers, sensitive files blocked, malware scan clean; but PHP 7.4 has had no security updates since Nov 2022, PHP error logging is off, the server-wide session cookie defaults are weak, CSP is only report-only and DMARC does not enforce. |
+| Hosting | 70/100 | Plenty of plan capacity (peak CPU 9%, RAM 538 MB of 6 GB), lifetime SSL, CDN on, no DDoS events; but old PHP, no error log, and a subdomain with failed SSL. |
 
 ## 2. Issues by priority
+
+The issues from the website test and the hosting check are listed together. Hosting items are marked (hosting).
 
 ### Critical
 
@@ -54,7 +61,7 @@ Method: GET and HEAD only. No login, no forms, no attack tools. Normal Chrome us
 ### High
 
 **H1. The server fails at 8 parallel requests (HTTP 500), and HTML is never cached**
-- What: at 8 parallel requests, 25% of blog requests failed with HTTP 500. The body was `Service temporarily unavailable.` (32 bytes). All 20 failures returned 200 when retried one by one 30 seconds later (TTFB 0.26 to 0.62 s). This is a capacity limit, not a page bug.
+- What: at 8 parallel requests, 25% of blog requests failed with HTTP 500. The body was `Service temporarily unavailable.` (32 bytes). All 20 failures returned 200 when retried one by one 30 seconds later (TTFB 0.26 to 0.62 s). So the pages themselves are fine; the failures come from how the server handles bursts. The hPanel check shows the plan's overall limits are far from full (peak CPU 9%, PHP workers 9 of 200, as 8-hour averages), so the exact limit being hit is not yet known: a per-site rate limit, a short spike the averages hide, or slow PHP. The PHP error log (H4) is needed to prove it.
 - How many: 20 of 80 requests in step 3. Steps 1 (one at a time, 30 URLs) and 2 (4 parallel, 60 URLs) had 0 errors. We stopped there, as agreed (over 5% failed).
 - Examples (all 500 at 07:43:51 to 07:43:54 UTC, all 200 on retry):
   - `https://usaindiacfo.com/insights/a-guide-to-foreign-investments-in-indian-businesses/`
@@ -66,7 +73,7 @@ Method: GET and HEAD only. No login, no forms, no attack tools. Normal Chrome us
   - This matches the earlier run, where 15 of 100 failed at 12 parallel.
 - Fix:
   1. Let the Hostinger CDN cache HTML for anonymous visitors, for example `Cache-Control: public, max-age=0, s-maxage=600, stale-while-revalidate=86400`. Purge the cache when a post is published or edited. Keep `/manage/`, `/api/` and forms uncached.
-  2. Check hPanel resource usage for "entry process" or process-limit hits at that time. Raise the plan limit if needed.
+  2. Turn on PHP error logging (H4), rerun the 8-parallel test and read the log and the hPanel access log for those seconds. The plan does not need an upgrade on current evidence.
   3. Re-run this load test after the change.
 - Who: developer and hosting.
 
@@ -86,6 +93,24 @@ Method: GET and HEAD only. No login, no forms, no attack tools. Normal Chrome us
   - Do not hide hero text with the `data-rise` reveal animation. Show it at once and animate only content below the fold.
   - Inline the small critical CSS and load the rest without blocking.
 - Who: developer.
+
+
+**H3. PHP 7.4 is out of support (hosting)**
+- Evidence: hPanel, Advanced, PHP Configuration shows PHP 7.4 selected. PHP 7.4 reached end of life on 28 November 2022 (php.net, Unsupported Branches); 7.4.33 was its last release.
+- Risk: known PHP security bugs are never fixed on this version, and newer PHP versions are also faster.
+- Fix: test the site on PHP 8.2 or 8.3 on a staging copy (or for one site first), fix any deprecation errors, then switch. Turn on error logging first (H4) so problems show up.
+- Who: developer.
+
+**H4. PHP errors are not logged, so the 500 errors leave no trace (hosting)**
+- Evidence: PHP options show `log_errors` off and `display_errors` off. Analytics shows 280 server errors (5xx) in the last 24 hours and 283 in 7 days, but there is no PHP error log to explain them.
+- Fix: turn `log_errors` on (keep `display_errors` off on the live site), set an `error_log` file outside the public folder, then reproduce the load test and read the log. This is the fastest way to find the real cause of H1.
+- Who: developer.
+
+**H5. Our own dashboard connector is hitting the site's rate limit (hosting)**
+- Evidence: in the access logs, IP 103.159.183.190 (India, user agent "node") made 2,594 requests, mostly to `/_bridge/dashboard-connector.php`, and 300 of them got 429 (too many requests). "node" is the default user agent of the dashboard's Node.js server (checked), and this file is how our Growth Center dashboard reads and publishes blogs, so these requests are very likely the dashboard. Please confirm the dashboard server's IP in Coolify.
+- Also: request spikes on 29 Nov at 20:00 IST (about 1,600 requests in 30 minutes) and 21:30 IST (846). Some responses took up to 9 seconds. The server errors line up with these bursts.
+- Fix: on the website, allow the dashboard server's IP through the rate-limit rule (the connector already checks a signed secret). On the dashboard side, we will slow down and cache how often it reads every post.
+- Who: developer (rate-limit rule) and our dashboard team.
 
 ### Medium
 
@@ -160,6 +185,29 @@ Method: GET and HEAD only. No login, no forms, no attack tools. Normal Chrome us
 - Fix: no change is needed for US visitors. For EU and UK visitors, the privacy owner should confirm that advanced mode is acceptable, or load gtag there only after consent.
 - Who: developer and privacy owner.
 
+
+**M9. Weak server-wide PHP session and info settings (hosting)**
+- Evidence: PHP options show `session.cookie_secure` off, `session.cookie_httponly` off, `session.use_strict_mode` off, and `expose_php` on.
+- Note: the admin login cookie we saw on the live site is already `secure; HttpOnly; SameSite=Strict`, so the code sets it correctly. The server defaults should still be safe in case any other page starts a session.
+- Fix: turn on `session.cookie_secure`, `session.cookie_httponly` and `session.use_strict_mode`, and turn off `expose_php`.
+- Who: developer or hosting.
+
+**M10. DMARC does not protect the domain from email spoofing (hosting)**
+- Evidence: the `_dmarc` TXT record is `v=DMARC1; p=none;` with no report address. MX, SPF (Google) and DKIM are set.
+- Risk: anyone can send email pretending to be @usaindiacfo.com, and nobody gets reports about it.
+- Fix: add a report address first (`rua=mailto:dmarc@usaindiacfo.com`), watch the reports for 2 to 4 weeks, then move to `p=quarantine` and later `p=reject`.
+- Who: whoever manages email and DNS.
+
+**M11. tools.usaindiacfo.com points away from Hostinger, with failed SSL (hosting)**
+- Evidence: its A record points to 43.204.152.40 (an AWS address, not Hostinger). In hPanel its SSL shows "Failed" and its CDN "Inactive".
+- Fix: if the subdomain is still used on AWS, remove it from hPanel so Hostinger stops trying to issue SSL for it, and make sure the AWS server has its own valid certificate. If it is not used, delete the DNS record, so the name does not point to a cloud IP address you may no longer control.
+- Who: developer.
+
+**M12. Link-preview and SEO crawlers get 429 (hosting)**
+- Evidence: in the hPanel logs, Meta's link-preview crawler got 429 responses, so a shared link can sometimes show no preview on Facebook. A single test request on 30 Nov with the `facebookexternalhit` user agent returned 200, so the block happens under the rate limit, not always. GPTBot got 429 138 times (see M1). serpstatbot (a third-party SEO tool) made 214 requests.
+- Fix: allow `facebookexternalhit`, `LinkedInBot`, `Twitterbot` and `WhatsApp` through the rate limit. Blocking serpstatbot is fine.
+- Who: developer or hosting.
+
 ### Low
 
 **L1. Unrendered template code on `/constellation/` creates 404 URLs**
@@ -232,11 +280,28 @@ Method: GET and HEAD only. No login, no forms, no attack tools. Normal Chrome us
 - Fix: use each page's real last edit time.
 - Who: developer.
 
+
+**L11. Possible fake Googlebot requests (hosting)**
+- Evidence: 4 requests with a Googlebot user agent got 403.
+- Fix: check those IPs with Google's "Verify requests from Googlebot" method (reverse DNS lookup, or Google's published Googlebot IP list). If they are not Google, the block is correct. If they are, find out why they were blocked.
+- Who: developer.
+
+**L12. Login attempts: WordPress bots, none succeeded (hosting)**
+- Evidence:
+  - The site is not WordPress, but bots keep trying WordPress logins: 243 GET and 63 POST to `/wp-login.php`, 146 to `/wp-admin/`, 50 to `/xmlrpc.php`, from 179 different IP addresses.
+  - Every one got 410 (gone) or 301, so none could log in.
+  - The real admin login, `/manage/login.php`, had no requests in the 30,192 log lines (23 Nov to 30 Nov, with about 12 hours missing on 29 Nov).
+- Conclusion: this was automatic bot scanning (many IPs, WordPress paths), not a person, and it failed.
+- Fix: nothing urgent. Optionally block `/wp-login.php` and `/xmlrpc.php` at the CDN so bots stop using server time. Confirm `/manage/login.php` has a lockout after repeated failed logins.
+- Who: developer.
+
 ## 3. What is missing entirely
 
 - HTML caching at the CDN (no page is ever a cache HIT).
 - An enforced Content-Security-Policy.
 - `/.well-known/security.txt`.
+- A PHP error log (logging is switched off).
+- DMARC enforcement and DMARC reports.
 - A web app manifest and `/apple-touch-icon.png` (both 404). Minor.
 - `hreflang`. Not needed today: one English page serves both the USA and India. Add it only if you create separate US and India versions.
 - `ads.txt` (404). Only needed if you sell ad space, which you do not.
@@ -287,20 +352,28 @@ Method: GET and HEAD only. No login, no forms, no attack tools. Normal Chrome us
   - Directory listing is off (`/uploads/` and `/assets/` return 403).
   - `/manage/` goes 302 to `/manage/login.php?next=%2Fmanage%2F`. The login page is `noindex, nofollow`, sent with `Cache-Control: private, no-store`, and is not in any sitemap. Its cookie is `PHPSESSID; secure; HttpOnly; SameSite=Strict`.
   - The homepage sets no cookies before consent.
+- **Hosting (hPanel)**:
+  - Plan: Cloud Professional, paid until 18 Jan 2029. It hosts 5 websites, which share its limits.
+  - Plenty of capacity over 30 days: peak CPU 9% of 100%, RAM 538 MB of 6,144 MB, PHP workers 9 of 200, processes 9 of 400, I/O 12.5 of 40 MB/s. (These are 8-hour averages, which can hide short spikes.)
+  - Disk 17.83 of 250 GB, inodes 106,701 of 3,000,000.
+  - Malware scan clean. No DDoS events in 30 days. Lifetime SSL active. CDN on for the main domain.
+  - Scanner traffic (wp-login, xmlrpc, .git) gets 410 or 404. No `.env` or phpMyAdmin hits.
+  - Email DNS: MX and SPF set for Google, DKIM record present.
+  - The domain is registered outside Hostinger. Check its expiry, lock and auto-renew at that registrar.
 - **Extras**: `/llms.txt` (23,960 bytes), the RSS feed `/insights/feed.xml` and `/favicon.ico` all return 200.
 
 ## 5. Top 10 developer actions (in order)
 
 1. Remove the Bingbot and Applebot user-agent block, then confirm it with the Bing Webmaster Tools live URL test.
-2. Turn on CDN caching for public HTML (with a purge on publish) and check the Hostinger process limits. Then re-run the load test.
-3. Make the Hostinger GPTBot setting match the robots.txt decision.
-4. Preload the post hero image and stop delaying hero text with the reveal animation, to bring mobile LCP under 2.5 s.
-5. Convert and resize the 23 images over 200 KB, and give listing cards real thumbnails with `srcset`.
-6. On mobile, replace the 2.6 MB homepage video with a poster image and a small file that loads late.
-7. Set a meaningful default alt text for featured images in the blog template.
-8. Fix the `{{ ... }}` template links on `/constellation/`, and 301 the `index.php` and `//` URL variants.
-9. Enforce the CSP, add `includeSubDomains` to HSTS, and publish `/.well-known/security.txt`.
-10. Give all `?v=` versioned CSS, JS and image files a 1-year immutable cache, and inline the critical CSS.
+2. Turn on PHP error logging, rerun the 8-parallel load test, and read the log to find the cause of the 500 errors.
+3. Turn on CDN caching for public HTML (with a purge on publish), and let the dashboard server's IP and link-preview crawlers through the rate limit.
+4. Move from PHP 7.4 to PHP 8.2 or 8.3 after testing, and fix the server-wide session settings and `expose_php`.
+5. Make the Hostinger GPTBot setting match the robots.txt decision.
+6. Preload the post hero image and stop delaying hero text with the reveal animation, to bring mobile LCP under 2.5 s; replace the 2.6 MB mobile homepage video with a poster and a small late-loading file.
+7. Convert and resize the 23 images over 200 KB, give listing cards real thumbnails with `srcset`, and set a default alt text for featured images.
+8. Fix or remove `tools.usaindiacfo.com` (failed SSL, AWS IP), and add a DMARC report address, then enforce DMARC.
+9. Fix the `{{ ... }}` template links on `/constellation/`, and 301 the `index.php` and `//` URL variants.
+10. Enforce the CSP, add `includeSubDomains` to HSTS, publish `/.well-known/security.txt`, and give `?v=` files a 1-year immutable cache.
 
 ## Appendix A. Lighthouse (local, Lighthouse 12.8.2, median of 3 runs)
 
@@ -343,7 +416,7 @@ Static assets (Lighthouse mobile transfer sizes):
 | 3 | 8 | 80 | 2026-11-30 07:43:50 | 200: 60, 500: 20 | 25.0 | 0.333 / 0.733 / 1.11 s | 0.221 / 0.471 s | DYNAMIC: 60, none: 20 |
 | 4 | 12 | not run | | | | | | Stopped after step 3 (over 5% failed) |
 
-All 20 failures were retried one at a time from 07:44:25 UTC, and all 20 returned 200. Classification: capacity limit. The same URLs work alone, the error body is a generic 32-byte "Service temporarily unavailable.", and the failures came in bursts within 4 seconds. Step 2 ran at 12 requests per second with no errors; step 3 tried about 22 per second.
+All 20 failures were retried one at a time from 07:44:25 UTC, and all 20 returned 200. Classification: a burst-handling limit (not a page bug); hPanel shows the plan's overall resources are not the cause on 8-hour averages. The same URLs work alone, the error body is a generic 32-byte "Service temporarily unavailable.", and the failures came in bursts within 4 seconds. Step 2 ran at 12 requests per second with no errors; step 3 tried about 22 per second.
 
 ## Appendix C. Crawl summary
 

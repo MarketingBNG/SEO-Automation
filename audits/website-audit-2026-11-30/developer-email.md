@@ -1,8 +1,8 @@
-**Subject:** usaindiacfo.com: Bing blocked, 500 errors under load, GPTBot setting and mobile speed (audit 30 Nov 2026)
+**Subject:** usaindiacfo.com: Bing blocked, 500 errors, PHP 7.4, error logging, GPTBot and mobile speed (audit 30 Nov 2026)
 
 Hi [Developer name],
 
-We ran a full audit of usaindiacfo.com on 30 November 2026: all 354 URLs, a gentle load test, Lighthouse speed tests and passive security checks. The full report is attached (website-audit-2026-11-30.docx). Below are the issues for you, most urgent first. Each one has how to reproduce it, how to debug it and the fix we suggest.
+We ran a full audit of usaindiacfo.com on 30 November 2026: all 354 URLs, a gentle load test, Lighthouse speed tests, passive security checks, and a read-only check of the Hostinger hPanel (PHP settings, logs, resources, DNS). The full report is attached (website-audit-2026-11-30.docx). Below are the issues for you, most urgent first. Each one has how to reproduce it, how to debug it and the fix we suggest.
 
 Please start with 1 and 2. When you fix something, reply with what you changed, and we will rerun the same test to confirm.
 
@@ -38,7 +38,7 @@ curl -sI -A "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.1
 
 ## 2. HIGH: HTTP 500 errors when several pages are requested at once
 
-**What happens:** at 8 parallel requests, 20 of 80 blog requests (25%) returned **HTTP 500** with the 32-byte body `Service temporarily unavailable.` (30 Nov, 07:43:51 to 07:43:54 UTC). All 20 returned 200 when retried one at a time. At 4 parallel there were no errors. An earlier run at 12 parallel had 15 of 100 failing. So the pages are fine; the server runs out of capacity. Googlebot crawls in bursts like this. When it gets 500s it slows down and drops pages: since the rebuild, indexed pages in Search Console fell from about 570 to about 340.
+**What happens:** at 8 parallel requests, 20 of 80 blog requests (25%) returned **HTTP 500** with the 32-byte body `Service temporarily unavailable.` (30 Nov, 07:43:51 to 07:43:54 UTC). All 20 returned 200 when retried one at a time. At 4 parallel there were no errors. An earlier run at 12 parallel had 15 of 100 failing. So the pages are fine; the server fails on bursts. hPanel Analytics shows 280 server errors (5xx) in the last 24 hours and 283 in 7 days, with request spikes on 29 Nov at 20:00 IST (about 1,600 requests in 30 minutes) and 21:30 IST (846). The plan's overall resources are far from full (peak CPU 9%, PHP workers 9 of 200, on 8-hour averages), so the exact limit is not yet known. Googlebot crawls in bursts like this. When it gets 500s it slows down and drops pages: since the rebuild, indexed pages in Search Console fell from about 570 to about 340.
 
 **Main cause we can see:** HTML is never cached. All 350 HTML pages are sent with `cache-control: no-cache` and the Hostinger CDN reports `x-hcdn-cache-status: DYNAMIC`, so every visit (and every bot request) runs PHP.
 
@@ -53,7 +53,8 @@ curl -sI https://usaindiacfo.com/insights/itin-number/ | grep -iE "cache-control
 ```
 
 **Debug:**
-1. hPanel, Resource usage: check "entry processes" (or PHP workers / concurrent processes), CPU and RAM on 30 Nov around 07:43 UTC (13:13 IST) and 09:00 to 09:30 UTC. If a limit was hit at those times, that is the 500.
+1. **Turn on PHP error logging first.** PHP options show `log_errors` off and `display_errors` off, so the 500s leave no trace. Set `log_errors` on (keep `display_errors` off), with the log file outside the public folder. Then rerun the reproduce command and read the log for those seconds.
+1b. hPanel, Resource usage: check for short spikes on 30 Nov around 07:43 UTC (13:13 IST) and on 29 Nov at 20:00 and 21:30 IST. Some responses took up to 9 seconds.
 2. hPanel, Website logs or Error log: look for "Resource limit reached", "max_children", "Too many connections" or PHP fatal errors at those times.
 3. Find where `Cache-Control: no-cache` is set for HTML: `grep -rniE "no-cache|Cache-Control|session_start|session_cache_limiter" --include=*.php --include=.htaccess .` A `session_start()` on every public page also forces `no-cache`. Public pages should not start a session.
 4. Check the database: slow queries or the MySQL connection limit on the plan.
@@ -64,7 +65,7 @@ curl -sI https://usaindiacfo.com/insights/itin-number/ | grep -iE "cache-control
    Purge the CDN cache when a post is published or edited (from the dashboard connector save).
    Keep `/manage/`, `/api/`, forms and any page with a logged-in session uncached.
 2. Do not start a PHP session on public pages.
-3. If limits are still hit after caching, tell us which plan upgrade you recommend, or put the site behind Cloudflare.
+3. If errors continue after caching and logging, send us what the PHP error log shows. On current evidence the plan does not need an upgrade.
 4. Then rerun the reproduce command above at 8 parallel: we expect 80 x 200 and `x-hcdn-cache-status: HIT` on repeat requests.
 
 ---
@@ -116,7 +117,27 @@ Target after the fix: LCP under 2.5 s on mobile for all 9 pages, with the same L
 
 ---
 
-## 5. Smaller items (when you have time)
+## 5. Hosting items from hPanel
+
+**5a. PHP 7.4 is out of support (high).** PHP 7.4 reached end of life on 28 November 2022 (php.net); 7.4.33 was its last release, so security bugs are no longer fixed. Please test the site on PHP 8.2 or 8.3 (staging copy first), fix any deprecation errors (the new error log will show them), then switch in Advanced, PHP Configuration.
+
+**5b. Our dashboard connector is being rate-limited (high).** IP 103.159.183.190 (user agent "node") made 2,594 requests, mostly to `/_bridge/dashboard-connector.php`, and 300 got 429. "node" is the default user agent of our dashboard's Node.js server, so this is almost certainly our Growth Center dashboard (we will confirm the IP). Please allow that IP through the rate-limit rule (the connector already checks the signed secret). We will also reduce how often the dashboard reads every post.
+
+**5c. Server-wide PHP session settings (medium).** PHP options show `session.cookie_secure` off, `session.cookie_httponly` off, `session.use_strict_mode` off and `expose_php` on. Your login cookie is already secure and HttpOnly in code, but please turn these on (and `expose_php` off) as safe defaults.
+
+**5d. Link-preview crawlers get 429 (medium).** The logs show Meta's link-preview crawler getting 429, so shared links can lose their preview on Facebook. Please let `facebookexternalhit`, `LinkedInBot`, `Twitterbot` and `WhatsApp` through the rate limit. Blocking serpstatbot is fine.
+
+**5e. tools.usaindiacfo.com (medium).** Its A record points to 43.204.152.40 (AWS, not Hostinger); hPanel shows its SSL as Failed and its CDN as Inactive. If it is used on AWS, remove it from hPanel and make sure AWS has a valid certificate. If it is not used, delete the DNS record.
+
+**5f. DMARC (medium).** `_dmarc` is `v=DMARC1; p=none;` with no report address. Please add `rua=mailto:[report address]`, watch reports for 2 to 4 weeks, then move to `p=quarantine`.
+
+**5g. Possible fake Googlebot (low).** 4 requests with a Googlebot user agent got 403. Please check those IPs with Google's "Verify requests from Googlebot" method (reverse DNS lookup, or Google's published Googlebot IP list).
+
+**5h. Login attempts (for your information).** In the logs (23 Nov to 30 Nov, about 12 hours missing on 29 Nov), the WordPress paths got bot traffic: 243 GET and 63 POST to `/wp-login.php`, 146 to `/wp-admin/`, 50 to `/xmlrpc.php`, from 179 IPs. All got 410 or 301, so none succeeded. `/manage/login.php` had no requests in those logs. Optionally block the WordPress paths at the CDN, and please confirm `/manage/login.php` locks out after repeated failed logins.
+
+---
+
+## 6. Smaller items (when you have time)
 
 - **Featured image alt text:** the blog template writes `alt=""` on the hero image of 196 of 200 posts. Default it to the post title, and let editors change it.
 - **`/constellation/` page:** unrendered template code (`{{ n.url }}`, `{{ a.img }}`) in `href` and `src` creates 404 URLs for crawlers. Keep template markup out of crawlable attributes.
@@ -125,7 +146,6 @@ Target after the fix: LCP under 2.5 s on mobile for all 9 pages, with the same L
 - **Structured data:** the office `openingHoursSpecification` has no `dayOfWeek`. Please add it.
 - **Sitemap lastmod:** 69 of 85 pages share the same lastmod (2026-11-16T13:20:54). Please use each page's real last edit time.
 - **Login protection:** please confirm `/manage/login.php` has rate limiting or a lockout after repeated failed logins. We did not test this.
-- **Login attempts:** please send us the access log lines for `/manage/login.php` for the last 30 days (IP, time, status). We want to see whether the many login attempts we noticed were a bot.
 - **http to https:** please confirm `http://usaindiacfo.com/` redirects with 301 to https (our test network could not check plain http).
 
 ---
@@ -136,7 +156,8 @@ Target after the fix: LCP under 2.5 s on mobile for all 9 pages, with the same L
 - Redirects: old URLs use 301 (not 302), www to non-www is a single 301, and there are no redirect chains.
 - Every page has a title, meta description, canonical, one H1 (except `/leadership/`, which has two) and Open Graph tags.
 - Structured data: JSON-LD on all pages, 0 errors at validator.schema.org.
-- Security: sensitive files (.env, .git, phpinfo) blocked, directory listing off, the admin login is noindex with a secure cookie, the certificate is valid until 10 Jan 2027, and no cookies are set before consent.
+- Security: sensitive files (.env, .git, phpinfo) blocked, directory listing off, the admin login is noindex with a secure cookie, and no cookies are set before consent.
+- Hosting: malware scan clean, no DDoS events in 30 days, lifetime SSL active, CDN on, plan resources far from their limits, disk and inodes fine, MX, SPF and DKIM set.
 - Desktop Lighthouse scores are 98 to 100.
 
 Thanks,
