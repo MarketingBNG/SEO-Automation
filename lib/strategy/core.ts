@@ -4,12 +4,16 @@
 import { PILLAR_KEYS } from '../goal';
 import { istText } from '../time';
 
-export const CHANNELS = ['SEO', 'AEO', 'GEO'] as const;
+export const CHANNELS = ['SEO', 'AEO', 'GEO', 'SXO'] as const;
+// Plans made before SXO became a channel (schema 2) are checked against the first three only, so an
+// approved plan being edited is not suddenly held for a missing SXO target.
+export const LEGACY_CHANNELS = ['SEO', 'AEO', 'GEO'] as const;
+const channelsOf = (plan: any): readonly string[] => (Number(plan?.schema) >= 3 ? CHANNELS : LEGACY_CHANNELS);
 export type Channel = (typeof CHANNELS)[number];
 
 // Shown at the top of every strategy. Hardcoded on purpose: the AI cannot change it.
 export const CORE_OBJECTIVE = {
-  motive: 'Grow client conversions through blogs, SEO, AEO and GEO, by building three pillars together: Visibility, Traction and Conversion.',
+  motive: 'Grow client conversions through blogs, SEO, AEO, GEO and SXO, by building three pillars together: Visibility, Traction and Conversion.',
   pillars: [
     { pillar: 'Visibility', meaning: 'Be found in Google, Bing, AI Overviews and AI chat answers for every search our buyers make.' },
     { pillar: 'Traction', meaning: 'Be read, trusted and come back to: engagement, returning visitors, links, shares and brand searches.' },
@@ -19,6 +23,7 @@ export const CORE_OBJECTIVE = {
     { channel: 'SEO', meaning: 'Higher rankings in normal Google and Bing results.' },
     { channel: 'AEO', meaning: 'Featured snippets, People Also Ask, Google AI Overviews and voice answers.' },
     { channel: 'GEO', meaning: 'Mentions and citations in AI chat answers (ChatGPT, Perplexity, Gemini).' },
+    { channel: 'SXO', meaning: 'Search experience: visits from search engage, find the answer fast and become enquiries (engagement, conversions, click-through, page speed).' },
   ],
   signalNote: 'Organic leads and clients from Zoho CRM measure the Conversion pillar.',
 };
@@ -131,14 +136,15 @@ export function validatePlan(
     ['Backlink plan', plan.backlinks || [], (x) => x.targetSite],
     ['Technical fixes', plan.technical?.fixes || [], (x) => x.issue],
     ['Refresh triggers', plan.technical?.refreshes || [], (x) => x.page],
+    ...(Number(plan.schema) >= 3 ? [['SXO plan', plan.sxo?.items || [], (x: any) => x.page] as [string, any[], (x: any) => string]] : []),
   ];
   for (const [section, items, label] of tagged) {
-    for (const it of items) if (!tagsOk(it?.tags)) errors.push(`${section}: "${label(it) || 'item'}" has no SEO, AEO or GEO tag.`);
+    for (const it of items) if (!tagsOk(it?.tags)) errors.push(`${section}: "${label(it) || 'item'}" has no SEO, AEO, GEO or SXO tag.`);
   }
 
   // 2. Targets: every channel present and every target above last month's actual.
   const targets: any[] = plan.targets || [];
-  for (const c of CHANNELS) {
+  for (const c of channelsOf(plan)) {
     if (!targets.some((t) => t.channel === c)) errors.push(`Monthly targets: no ${c} target.`);
   }
   for (const t of targets) {
@@ -158,9 +164,9 @@ export function validatePlan(
   }
 
   // 3. A channel that was flat or fell gets 40%+ of blogs and tasks, and an explanation.
-  const declining = decliningChannels(plan.lastMonthTrend || {});
+  const declining = decliningChannels(plan.lastMonthTrend || {}).filter((c) => channelsOf(plan).includes(c));
   const blogs: any[] = plan.blogPlan?.calendar || [];
-  const tasks: any[] = [...(plan.backlinks || []), ...(plan.technical?.fixes || []), ...(plan.aeoGeo?.items || [])];
+  const tasks: any[] = [...(plan.backlinks || []), ...(plan.technical?.fixes || []), ...(plan.aeoGeo?.items || []), ...(Number(plan.schema) >= 3 ? plan.sxo?.items || [] : [])];
   for (const c of declining) {
     const share = (list: any[]) => (list.length ? list.filter((x) => x.tags?.includes(c)).length / list.length : 1);
     if (share(blogs) < 0.4) errors.push(`${c} was flat or down last month, so at least 40% of blogs must be tagged ${c} (now ${Math.round(share(blogs) * 100)}%).`);
@@ -212,9 +218,9 @@ export function validatePlan(
     if (BANNED_LINK_WORDS.test(`${b.method} ${b.targetSite} ${b.notes || ''}`)) errors.push(`Backlink "${b.targetSite}" looks like a paid or spam link.`);
   }
 
-  // 8. All three channels must have work this month (equal focus on SEO, AEO and GEO).
+  // 8. Every channel must have work this month (SEO, AEO, GEO, and SXO on plans made from December 2026).
   const all = [...blogs, ...tasks, ...kws];
-  for (const c of CHANNELS) if (!all.some((x) => x.tags?.includes(c))) errors.push(`No item this month is tagged ${c}.`);
+  for (const c of channelsOf(plan)) if (!all.some((x) => x.tags?.includes(c))) errors.push(`No item this month is tagged ${c}.`);
 
   return { errors, warnings, decliningChannels: declining };
 }

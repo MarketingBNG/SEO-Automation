@@ -22,7 +22,7 @@ import { jobsChanged } from '@/components/shared/job-progress';
 
 type Col = { key: string; label: string; edit?: 'text' | 'number' | 'tags' | 'check' | 'select'; options?: string[]; render?: (row: any) => ReactNode };
 
-const CHANNELS = ['SEO', 'AEO', 'GEO'];
+const CHANNELS = ['SEO', 'AEO', 'GEO', 'SXO'];
 
 // A number with its source and date range, or "DATA MISSING: <metric>".
 function M({ m }: { m: any }) {

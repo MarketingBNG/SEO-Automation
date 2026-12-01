@@ -47,7 +47,23 @@ test('untagged items are rejected', () => {
   p.backlinks[0].tags = [];
   p.keywords[0].tags = undefined;
   const v = validatePlan(p);
-  assert.ok(v.errors.some((e) => e.includes('a.com') && e.includes('no SEO, AEO or GEO tag')));
+  assert.ok(v.errors.some((e) => e.includes('a.com') && e.includes('no SEO, AEO, GEO or SXO tag')));
+});
+
+test('SXO is a required channel on new plans (schema 3), not on older ones', () => {
+  const old = goodPlan();
+  assert.ok(!validatePlan(old).errors.some((e) => /SXO/.test(e)), 'a plan made before SXO is not held for it');
+  const p: any = goodPlan();
+  p.schema = 3;
+  const v = validatePlan(p);
+  assert.ok(v.errors.includes('Monthly targets: no SXO target.'));
+  assert.ok(v.errors.includes('No item this month is tagged SXO.'));
+  p.targets.push({ channel: 'SXO', kpi: 'Engagement rate of search visits (%)', lastMonth: { value: 40 }, target: 44 });
+  p.sxo = { items: [{ page: 'https://usaindiacfo.com/x/', problem: 'p', fix: 'f', tags: ['SXO'] }] };
+  const ok = validatePlan(p);
+  assert.ok(!ok.errors.some((e) => /SXO/.test(e)), ok.errors.join(' | '));
+  p.sxo.items[0].tags = [];
+  assert.ok(validatePlan(p).errors.some((e) => e.startsWith('SXO plan:')), 'an untagged SXO item is caught');
 });
 
 test('flat or lower targets are blocked', () => {

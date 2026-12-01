@@ -763,11 +763,26 @@ export async function runWeekly(now = new Date()) {
   } catch (e: any) {
     result.ai = { error: e.message };
   }
+  // SXO vs its targets (GA4, from the 28-day report), on plans that have SXO targets.
+  try {
+    const plan = JSON.parse(s.plan_json);
+    const sxoTargets = (plan.targets || []).filter((t) => t.channel === 'SXO');
+    if (sxoTargets.length) {
+      const { cachedPerformance } = await import('../performanceReport');
+      const perf: any = await cachedPerformance(28);
+      result.sxo = sxoTargets.map((t) => {
+        const k = (perf?.sxo?.kpis || []).find((x) => x.label === t.kpi || x.label.startsWith(String(t.kpi).replace(/ \(.*\)$/, '')));
+        return { kpi: t.kpi, actual: k ? k.now : null, target: t.target ?? null };
+      });
+    }
+  } catch (e: any) {
+    result.sxo = { error: e.message };
+  }
   await prisma.plan_checks.create({ data: { strategy_id: s.id, week_of: today, result: JSON.stringify(result) } });
   const behind = result.blogs.published < result.blogs.plannedToDate || result.backlinks.done < result.backlinks.dueToDate;
   await notify(
     `Weekly plan vs actual (${s.period})${behind ? ': behind plan' : ''}`,
-    `Blogs: ${result.blogs.published} of ${result.blogs.plannedToDate} published. Held: ${result.blogs.held.join('; ') || 'none'}. Backlink tasks: ${result.backlinks.done} of ${result.backlinks.dueToDate} done.${result.ai?.chatLinks ? ` AI chat answers linking to us: ${result.ai.chatLinks.actual ?? 'DATA MISSING'} (target ${result.ai.chatLinks.target ?? 'not set'}). AI chat mentions: ${result.ai.chatMentions.actual ?? 'DATA MISSING'} (target ${result.ai.chatMentions.target ?? 'not set'}).` : ''}`,
+    `Blogs: ${result.blogs.published} of ${result.blogs.plannedToDate} published. Held: ${result.blogs.held.join('; ') || 'none'}. Backlink tasks: ${result.backlinks.done} of ${result.backlinks.dueToDate} done.${result.ai?.chatLinks ? ` AI chat answers linking to us: ${result.ai.chatLinks.actual ?? 'DATA MISSING'} (target ${result.ai.chatLinks.target ?? 'not set'}). AI chat mentions: ${result.ai.chatMentions.actual ?? 'DATA MISSING'} (target ${result.ai.chatMentions.target ?? 'not set'}).` : ''}${Array.isArray(result.sxo) && result.sxo.length ? ` SXO: ${result.sxo.map((x) => `${x.kpi} ${x.actual ?? 'DATA MISSING'} (target ${x.target ?? 'not set'})`).join('; ')}.` : ''}`,
     { action: 'check.plan_vs_actual' }
   );
   return result;

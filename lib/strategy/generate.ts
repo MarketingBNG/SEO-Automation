@@ -61,9 +61,13 @@ DATA RULES (strict):
 - Use ONLY numbers from the JSON you are given. Never invent volumes, positions, clicks or counts.
   Code fills all metric columns from the data after you answer; you choose topics and set targets.
 - If a number you need is missing, write "DATA MISSING: <metric>" in your text.
-- Every item you output must carry "tags": one or more of "SEO", "AEO", "GEO", and every keyword and
+- Every item you output must carry "tags": one or more of "SEO", "AEO", "GEO", "SXO", and every keyword and
   calendar blog must carry "pillar": exactly one of "Visibility", "Traction", "Conversion".
 - Targets must be strictly higher than last month's actual for every channel KPI that has a number.
+- SXO is a full channel, like SEO, AEO and GEO: every month the plan has SXO targets (engagement rate,
+  conversion rate and engagement time of search visits), SXO-tagged work (sxo.items, and blogs, refreshes
+  or fixes that improve the experience of a page are tagged SXO too), and, when its lastMonthTrend is
+  zero or negative, the same 40% priority and declineNotes.SXO as any other channel.
 - If a channel's lastMonthTrend is zero or negative, that channel gets top priority: at least 40% of
   blogs and 40% of tasks tagged with it, and summary.declineNotes.<channel> explains why it fell
   (from the data) and how this month fixes it.
@@ -106,9 +110,9 @@ ANALYSE EVERYTHING, THEN EXPLAIN (strict):
 Return ONLY JSON between ===JSON=== and ===END=== with this shape:
 {
  "summary": { "focus": "one line", "pillars": { "Visibility": "this month's aim and how", "Traction": "...", "Conversion": "..." }, "strategyType": "e.g. Recovery | Growth | Authority | Defend and expand",
-   "whyThisType": "based on last month's report numbers", "declineNotes": { "SEO|AEO|GEO": { "whyFell": "", "howFixed": "" } },
+   "whyThisType": "based on last month's report numbers", "declineNotes": { "SEO|AEO|GEO|SXO": { "whyFell": "", "howFixed": "" } },
    "reasoning": { "whyThisStrategy": "", "evidence": ["metric (source, period): value -> meaning"], "changesFromLastMonth": [ { "change": "", "why": "", "effect": "" } ] } },
- "sxo": { "items": [ { "page": "", "signal": "", "problem": "", "fix": "", "expectedEffect": "", "owner": "content team|developer" } ] },
+ "sxo": { "items": [ { "page": "", "signal": "", "problem": "", "fix": "", "expectedEffect": "", "owner": "content team|developer", "tags": ["SXO"] } ] },
  "teamChangesReview": [ { "when": "", "who": "", "change": "", "verdict": "good|partly right|risky", "why": "", "effect": "", "lesson": "" } ],
  "lessons": [ "" ],
  "upcomingContent": [ { "title": "", "mainKeyword": "", "suggestedMonth": "", "why": "" } ],
@@ -121,7 +125,8 @@ Return ONLY JSON between ===JSON=== and ===END=== with this shape:
  "backlinks": [ { "targetSite": "", "method": "", "ourPage": "", "tags": [] } ],
  "technical": { "fixes": [ { "url": "", "issue": "", "fix": "", "tags": [] } ] },
  "targets": { "SEO": { "clicks": 0, "impressions": 0, "top3": 0, "top10": 0, "referringDomains": 0 },
-   "AEO": { "featuredSnippets": 0, "paa": 0, "aiOverview": 0 }, "GEO": { "aiMentions": 0, "aiLinks": 0 } }
+   "AEO": { "featuredSnippets": 0, "paa": 0, "aiOverview": 0 }, "GEO": { "aiMentions": 0, "aiLinks": 0 },
+   "SXO": { "engagementRate": 0, "conversionRate": 0, "engagementTime": 0 } }
 }`;
 }
 
@@ -291,12 +296,19 @@ export async function buildPlan(ai, inputs, period, window = windowOf(period)) {
     tg('AEO', 'AI Overview citations', L.AEO.aiOverview, t.AEO?.aiOverview),
     tg('GEO', 'AI chat mentions', L.GEO.aiMentions, t.GEO?.aiMentions),
     tg('GEO', 'AI chat answers linking to us', L.GEO.aiLinks, t.GEO?.aiLinks),
+    ...(L.SXO
+      ? [
+          tg('SXO', 'Engagement rate of search visits (%)', L.SXO.engagementRate, t.SXO?.engagementRate),
+          tg('SXO', 'Conversion rate of search visits (%)', L.SXO.conversionRate, t.SXO?.conversionRate),
+          tg('SXO', 'Engagement time per search visit (seconds)', L.SXO.engagementTime, t.SXO?.engagementTime),
+        ]
+      : []),
     { channel: 'Signal', kpi: 'Organic leads (Zoho CRM)', lastMonth: L.Signal.organicLeads, target: null },
   ];
 
   const crawl = inputs.crawl;
   return {
-    schema: 2,
+    schema: 3, // 3: SXO is a channel (targets, tags, required work)
     period,
     startDate: window.start,
     endDate: window.end,
@@ -318,7 +330,7 @@ export async function buildPlan(ai, inputs, period, window = windowOf(period)) {
         changesFromLastMonth: (Array.isArray(ai.summary?.reasoning?.changesFromLastMonth) ? ai.summary.reasoning.changesFromLastMonth : []).slice(0, 15).map((c) => ({ change: String(c?.change || ''), why: String(c?.why || ''), effect: String(c?.effect || '') })),
       },
     },
-    sxo: { items: (ai.sxo?.items || []).slice(0, 15).map((x) => ({ page: String(x?.page || ''), signal: String(x?.signal || ''), problem: String(x?.problem || ''), fix: String(x?.fix || ''), expectedEffect: String(x?.expectedEffect || ''), owner: String(x?.owner || '') })) },
+    sxo: { items: (ai.sxo?.items || []).slice(0, 15).map((x) => ({ page: String(x?.page || ''), signal: String(x?.signal || ''), problem: String(x?.problem || ''), fix: String(x?.fix || ''), expectedEffect: String(x?.expectedEffect || ''), owner: String(x?.owner || ''), tags: TAGS(x?.tags).length ? TAGS(x?.tags) : ['SXO'] })) },
     teamChangesReview: (Array.isArray(ai.teamChangesReview) ? ai.teamChangesReview : []).slice(0, 30).map((r) => ({ when: String(r?.when || ''), who: String(r?.who || ''), change: String(r?.change || ''), verdict: ['good', 'partly right', 'risky'].includes(String(r?.verdict)) ? String(r.verdict) : 'partly right', why: String(r?.why || ''), effect: String(r?.effect || ''), lesson: String(r?.lesson || '') })),
     lessons: (Array.isArray(ai.lessons) ? ai.lessons : []).map(String).filter((l) => l.length > 15).slice(0, 8),
     upcomingContent: (Array.isArray(ai.upcomingContent) ? ai.upcomingContent : []).slice(0, 10).map((u) => ({ title: String(u?.title || ''), mainKeyword: String(u?.mainKeyword || ''), suggestedMonth: String(u?.suggestedMonth || ''), why: String(u?.why || '') })),

@@ -110,12 +110,17 @@ export async function gatherStrategyInputs({ onStep }: any = {}) {
   const seoImpr = fromKpi('seo', 'Impressions', 'Google impressions', 'Google Search Console');
   const aeoQ = fromKpi('aeo', 'Clicks from question searches', 'question-search clicks', 'Google Search Console');
   const geoAi = fromKpi('geo', 'Visits from AI assistants', 'AI assistant visits', 'GA4');
+  // SXO: how search visits behave on the page (GA4, Organic Search).
+  const sxoEng = fromKpi('sxo', 'Engagement rate of search visits (%)', 'engagement rate of search visits (%)', 'GA4');
+  const sxoConv = fromKpi('sxo', 'Conversion rate of search visits (%)', 'conversion rate of search visits (%)', 'GA4');
+  const sxoTime = fromKpi('sxo', 'Average engagement time per search visit (seconds)', 'engagement time per search visit (seconds)', 'GA4');
   out.trendSources = {
     SEO: 'Google clicks change in the month-end report',
     AEO: 'Question-search clicks change in the month-end report',
     GEO: 'AI assistant visits change in the month-end report',
+    SXO: 'Engagement rate of search visits change in the month-end report (GA4)',
   };
-  out.lastMonthTrend = { SEO: seoClicks.changePct, AEO: aeoQ.changePct, GEO: geoAi.changePct };
+  out.lastMonthTrend = { SEO: seoClicks.changePct, AEO: aeoQ.changePct, GEO: geoAi.changePct, SXO: sxoEng.changePct };
   // (GEO is replaced below by SE Ranking AI data when available.)
 
   // SE Ranking: tracked keywords and positions.
@@ -207,6 +212,11 @@ export async function gatherStrategyInputs({ onStep }: any = {}) {
       aiMentions: metric(ai?.totals?.chatMentions, 'SE Ranking AI Results Tracker (tracked prompts)', range, 'AI chat mentions'),
       aiLinks: metric(chatNow, 'SE Ranking AI Search (ChatGPT, Perplexity, Gemini, US and India)', aiRange, 'AI chat answers linking to us'),
       aiVisits: geoAi.now,
+    },
+    SXO: {
+      engagementRate: sxoEng.now,
+      conversionRate: sxoConv.now,
+      engagementTime: sxoTime.now,
     },
     Signal: { organicLeads: metric(leads, 'Zoho CRM', 'all leads returned by Zoho (up to 1000)', 'organic leads') },
   };
