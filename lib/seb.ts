@@ -57,7 +57,9 @@ export async function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Pr
 }
 
 export const SEB_COOKIE = 'seb_session';
-const HANDOFF_TTL_MS = 5 * 60 * 1000; // 5 minutes, single use
+// 10 minutes, single use: long enough for a laptop whose network comes up slowly after logon (the
+// launcher gets the code, then SEB starts and redeems it, with retries) and still short-lived.
+export const HANDOFF_TTL_MS = 10 * 60 * 1000;
 const SESSION_TTL_MS = 10 * 60 * 60 * 1000; // a work day
 const rand = (n: number) => crypto.randomBytes(n).toString('base64url');
 
@@ -79,6 +81,17 @@ export async function redeemHandoff(code: string): Promise<string | null> {
   if (claim.count !== 1) return null;
   const row = await prisma.seb_handoffs.findUnique({ where: { code } });
   return row?.email || null;
+}
+
+// Why a code could not be redeemed, for the server log only (never the code itself): 'expired',
+// 'used' (already redeemed, e.g. a retry after a lost reply) or 'unknown' (no such code).
+export async function handoffFailureReason(code: string): Promise<'expired' | 'used' | 'unknown'> {
+  if (!code) return 'unknown';
+  const row = await prisma.seb_handoffs.findUnique({ where: { code }, select: { used_at: true, expires_at: true } });
+  if (!row) return 'unknown';
+  if (row.used_at) return 'used';
+  if (row.expires_at <= sqlNow()) return 'expired';
+  return 'unknown';
 }
 
 export async function createSebSession(email: string): Promise<string> {

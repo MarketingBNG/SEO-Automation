@@ -23,7 +23,11 @@ type Today = { status: string; locked: boolean; name: string | null; item: any; 
 // Bounded requests: SEB is a kiosk, so a stalled request must never leave the screen on "Loading…"
 // forever. Every call aborts after its timeout and surfaces a clear error with Retry.
 const TODAY_TIMEOUT_MS = 12000;
-const CHECKIN_TIMEOUT_MS = 12000;
+// Redeeming the launcher's code: each attempt waits up to 30 s (a laptop's network can be slow right
+// after logon), up to 6 attempts 5 s apart.
+const CHECKIN_TIMEOUT_MS = 30000;
+const CHECKIN_ATTEMPTS = 6;
+const CHECKIN_RETRY_GAP_MS = 5000;
 const ACTION_TIMEOUT_MS = 20000;
 // Submitting a test can take longer: written answers are graded by the AI on the server.
 const SUBMIT_TIMEOUT_MS = 120000;
@@ -48,6 +52,11 @@ export default function SebPage() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, number>>({});
+  // Sign-in from the launcher's code: the attempt being made (0 = not signing in).
+  const [signingIn, setSigningIn] = useState(0);
+  const signingRef = useRef(false);
+  // The code box on the "Could not sign in" screen.
+  const [manualCode, setManualCode] = useState('');
   const [written, setWritten] = useState<Record<string, string>>({});
   // Typing stats per typed answer, for the admin's review only (how the answer was produced: typed,
   // or pasted in). The person does not see these.
@@ -72,10 +81,11 @@ export default function SebPage() {
   }, []);
 
   // On launch the Windows launcher opens /seb#code=<fresh single-use code> (from the enrollment
-  // exchange). Redeem it silently for the SEB session, scrub it from the address bar, then load. If
-  // redemption is slow or fails, the session may still have been created server-side, so we do NOT show
-  // an error here: load() then detects the session (200) or asks for a code (401). Normal repeat
-  // enrollment stays silent. If no code and no session, the manual Check In screen is shown.
+  // exchange). The code is kept in memory, scrubbed from the address bar, and redeemed with retries: up to
+  // CHECKIN_ATTEMPTS attempts, CHECKIN_RETRY_GAP_MS apart, each waiting up to CHECKIN_TIMEOUT_MS. Only a
+  // network error, a timeout or a 5xx is retried; a 401 (invalid, expired or already used code) is final.
+  // Before each retry /api/seb/today is asked: a 200 means an earlier attempt did sign in and only its reply
+  // was lost, so the loop stops. Then load() shows the training, or the "Could not sign in" screen.
   useEffect(() => {
     (async () => {
       try {
@@ -84,15 +94,49 @@ export default function SebPage() {
         if (m) {
           const c = decodeURIComponent(m[1]);
           try { history.replaceState(null, '', window.location.pathname); } catch { /* ignore */ }
+          signingRef.current = true;
           try {
-            await fetchWithTimeout('/api/seb/check-in', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: c }) }, CHECKIN_TIMEOUT_MS);
-          } catch { /* redemption slow/failed: session may already exist; load() decides. */ }
+            for (let attempt = 1; attempt <= CHECKIN_ATTEMPTS; attempt++) {
+              setSigningIn(attempt);
+              if (attempt > 1) {
+                await new Promise((r) => setTimeout(r, CHECKIN_RETRY_GAP_MS));
+                try {
+                  const t = await fetchWithTimeout('/api/seb/today', {}, TODAY_TIMEOUT_MS);
+                  if (t.ok) break; // an earlier attempt signed in; its reply was lost
+                } catch { /* not reachable yet: try the code again */ }
+              }
+              try {
+                const r = await fetchWithTimeout('/api/seb/check-in', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: c }) }, CHECKIN_TIMEOUT_MS);
+                if (r.ok) break; // signed in
+                if (r.status < 500) break; // 401 invalid/expired/used code (or another client error): final
+              } catch { /* network error or timeout: retry */ }
+            }
+          } finally {
+            signingRef.current = false;
+            setSigningIn(0);
+          }
         }
       } finally {
         await load();
       }
     })();
   }, [load]);
+
+  // The "Could not sign in" screen: redeem a code typed from seo.usaindiacfo.us/seb-code, then load.
+  async function redeemTyped() {
+    const c = manualCode.trim();
+    if (!c) return;
+    setBusy(true); setMsg(null);
+    try {
+      const r = await fetchWithTimeout('/api/seb/check-in', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: c }) }, CHECKIN_TIMEOUT_MS);
+      if (r.status === 401) { setMsg('That code is not valid or has expired. Get a new code from seo.usaindiacfo.us/seb-code.'); return; }
+      if (!r.ok) { setMsg(`Could not sign in (HTTP ${r.status}). Try again.`); return; }
+      setManualCode('');
+      await load();
+    } catch (e: any) {
+      setMsg(e?.name === 'AbortError' ? 'Signing in timed out. Check the Wi-Fi and try again.' : 'Could not reach the server. Check the Wi-Fi and try again.');
+    } finally { setBusy(false); }
+  }
 
   // The test's start time, for the admin's timing (set once a test is shown).
   useEffect(() => {
@@ -104,6 +148,9 @@ export default function SebPage() {
   // rejects, so "Loading…" is never permanent as long as the page's JS is running.
   useEffect(() => {
     const t = setTimeout(() => {
+      // While the launcher's code is being redeemed (with retries) the "Signing in" screen is shown
+      // instead; load() runs after it and shows its own error on a failure.
+      if (signingRef.current) return;
       setLoadError((prev) => prev ?? 'Startup is taking too long. Please retry.');
     }, WATCHDOG_MS);
     return () => clearTimeout(t);
@@ -179,14 +226,29 @@ export default function SebPage() {
   const wrap = 'min-h-screen bg-slate-900 text-slate-100 flex items-center justify-center p-4';
   const card = 'w-full max-w-2xl rounded-2xl bg-slate-800 p-6 shadow-xl';
 
-  if (needCheckIn) {
-    // No code is asked for. The launcher verifies the device by its work token and opens SEB with a
-    // session. If there is no session here, the device is not set up (or the token is wrong).
+  if (signingIn > 0 && !today) {
     return (
       <div className={wrap}><div className={card}>
-        <h1 className="text-xl font-semibold">Device not set up</h1>
-        <p className="mt-1 text-sm text-slate-300">This device is not linked for training yet. Ask your admin to run the SEB setup with this device’s token. You do not need to enter a code.</p>
-        <button disabled={busy} onClick={() => { setBusy(true); load().finally(() => setBusy(false)); }} className="mt-4 w-full rounded-lg bg-indigo-500 px-4 py-2 font-medium disabled:opacity-50">{busy ? 'Checking…' : 'Try again'}</button>
+        <div>Signing in… (attempt {signingIn} of {CHECKIN_ATTEMPTS})</div>
+        <p className="mt-2 text-xs text-slate-400">Waiting for the network. This can take a minute after the laptop starts.</p>
+        <div className="mt-3 text-[10px] text-slate-500">build {BUILD_TAG}</div>
+      </div></div>
+    );
+  }
+
+  if (needCheckIn) {
+    // No session: the launcher's code could not be redeemed (or there was none). Not a dead end: a code
+    // from /seb-code (minted in the regular browser) can be typed here, and Try again re-checks the session.
+    return (
+      <div className={wrap}><div className={card}>
+        <h1 className="text-xl font-semibold">Could not sign in to training</h1>
+        <p className="mt-1 text-sm text-slate-300">Could not sign in to training. Restart the laptop with Wi-Fi connected, or enter a code from seo.usaindiacfo.us/seb-code.</p>
+        <form className="mt-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); void redeemTyped(); }}>
+          <input value={manualCode} onChange={(e) => setManualCode(e.target.value)} placeholder="Code from seo.usaindiacfo.us/seb-code" autoComplete="off" spellCheck={false} className="min-w-0 flex-1 rounded-lg border border-slate-500 bg-slate-900 px-3 py-2 text-base text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none" />
+          <button type="submit" disabled={busy || !manualCode.trim()} className="shrink-0 rounded-lg bg-emerald-500 px-4 py-2 font-medium disabled:opacity-50">{busy ? 'Signing in…' : 'Sign in'}</button>
+        </form>
+        <button disabled={busy} onClick={() => { setBusy(true); setMsg(null); load().finally(() => setBusy(false)); }} className="mt-3 w-full rounded-lg bg-indigo-500 px-4 py-2 font-medium disabled:opacity-50">{busy ? 'Checking…' : 'Try again'}</button>
+        {msg && <div className="mt-2 text-sm text-amber-400">{msg}</div>}
         <div className="mt-3 text-[10px] text-slate-500">build {BUILD_TAG}</div>
       </div></div>
     );

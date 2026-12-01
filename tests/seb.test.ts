@@ -106,6 +106,49 @@ test('expired handoff is rejected', { skip: !db }, async () => {
   assert.equal(await seb.redeemHandoff('EXPIRED'), null);
 });
 
+// ---- SEB sign-in from the launcher's code (1 Dec 2026: codes not redeemed within 12 s) ----
+test('handoff codes last 10 minutes (pure)', () => {
+  assert.equal(seb.HANDOFF_TTL_MS, 10 * 60 * 1000);
+});
+
+test('a minted code expires about 10 minutes from now', { skip: !db }, async () => {
+  await wipe();
+  const before = Date.now();
+  const { expiresAt } = await seb.mintHandoff('ttl@x.com');
+  const exp = Date.parse(expiresAt.replace(' ', 'T') + 'Z');
+  assert.ok(exp - before >= 10 * 60 * 1000 - 2000 && exp - before <= 10 * 60 * 1000 + 2000, `expires ${expiresAt}`);
+});
+
+test('check-in: a redeemed code cannot be reused, and an expired code returns 401', { skip: !db }, async () => {
+  await wipe();
+  const { POST } = require('../app/api/seb/check-in/route') as typeof import('../app/api/seb/check-in/route');
+  const call = (code: string) => POST(new Request('http://x/api/seb/check-in', { method: 'POST', body: JSON.stringify({ code }) }) as any);
+  const { code } = await seb.mintHandoff('redeem@x.com');
+  const first = await call(code);
+  assert.equal(first.status, 200);
+  assert.match(String(first.headers.get('set-cookie')), /seb_session=/);
+  assert.equal((await call(code)).status, 401, 'a redeemed code cannot be reused');
+  await prisma.seb_handoffs.create({ data: { code: 'OLDCODE', email: 'redeem@x.com', expires_at: '2000-01-01 00:00:00' } });
+  assert.equal((await call('OLDCODE')).status, 401, 'an expired code is refused');
+});
+
+test('handoff failure reason: used, expired, unknown (for the log; never the code)', { skip: !db }, async () => {
+  await wipe();
+  const { code } = await seb.mintHandoff('why@x.com');
+  await seb.redeemHandoff(code);
+  assert.equal(await seb.handoffFailureReason(code), 'used');
+  await prisma.seb_handoffs.create({ data: { code: 'OLD2', email: 'why@x.com', expires_at: '2000-01-01 00:00:00' } });
+  assert.equal(await seb.handoffFailureReason('OLD2'), 'expired');
+  assert.equal(await seb.handoffFailureReason('NO-SUCH-CODE'), 'unknown');
+});
+
+test('SEB page waits 30 s per redeem attempt, 6 attempts 5 s apart (pure)', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'app', 'seb', 'page.tsx'), 'utf8');
+  assert.match(src, /const CHECKIN_TIMEOUT_MS = 30000;/);
+  assert.match(src, /const CHECKIN_ATTEMPTS = 6;/);
+  assert.match(src, /const CHECKIN_RETRY_GAP_MS = 5000;/);
+});
+
 // ---- Same-day resume and completed-day restart (by day, via the real gate) ----
 async function seedTrainee(email: string, lessonId: number, day: string) {
   await prisma.team_members.create({ data: { email, name: email, role: 'user', blocked: false } });

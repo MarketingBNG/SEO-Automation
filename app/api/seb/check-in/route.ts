@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { redeemHandoff, createSebSession, SEB_COOKIE, sebLog, newReqId } from '@/lib/seb';
+import { redeemHandoff, handoffFailureReason, createSebSession, SEB_COOKIE, sebLog, newReqId } from '@/lib/seb';
 import { createEnrollment } from '@/lib/sebEnroll';
 import { methodNotAllowed } from '../../_lib/http';
 
@@ -14,11 +14,14 @@ export async function POST(req: NextRequest) {
   const rid = newReqId();
   const t0 = Date.now();
   const body: any = (await req.json().catch(() => ({}))) || {};
-  const email = await redeemHandoff(String(body.code || '').trim());
+  const code = String(body.code || '').trim();
+  const email = await redeemHandoff(code);
+  const redeemMs = Date.now() - t0;
   // "redeemed=false" distinguishes an invalid/expired/already-used code from a server stall. No code value
-  // is logged. A consumed single-use code whose response was lost will log redeemed=false on a retry; the
-  // client then relies on /api/seb/today to detect the session that may already exist.
-  sebLog('check-in', rid, 'redeem', { ms: Date.now() - t0, redeemed: Boolean(email) });
+  // is logged. A consumed single-use code whose response was lost will log redeemed=false reason=used on a
+  // retry; the client then relies on /api/seb/today to detect the session that may already exist.
+  if (email) sebLog('check-in', rid, 'redeem', { ms: redeemMs, redeemed: true });
+  else sebLog('check-in', rid, 'redeem', { ms: redeemMs, redeemed: false, reason: await handoffFailureReason(code).catch(() => 'unknown') });
   if (!email) return NextResponse.json({ error: 'Invalid or expired code. Get a fresh code in your regular browser.' }, { status: 401 });
 
   const tSession = Date.now();

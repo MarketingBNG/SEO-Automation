@@ -76,8 +76,11 @@ $launcherSource = @'
 #   - any other status ("before-window" before 09:00 IST, "no-training" on Sunday / a day with none,
 #     "done" after completion, "not-ready", "error") -> SEB is NOT opened; the normal desktop stays usable.
 #
-# Transient failures (timeout, offline, server 5xx) KEEP the DPAPI enrollment and simply do not launch;
-# the credential is cleared ONLY on an explicit 401 enroll_required (revoked / rejected). The durable
+# Before the gate request the launcher waits for the dashboard to answer (GET /api/seb/version, every
+# 10 s, up to 3 minutes: Wi-Fi often comes up after logon). A transient gate failure (timeout, offline,
+# server 5xx) is retried 5 times, 15 s apart, and the real error is written to the log. If it still fails,
+# the launcher exits with code 2 (so Task Scheduler's Last Run Result shows it), KEEPS the DPAPI enrollment
+# and does not launch; the credential is cleared ONLY on an explicit 401 enroll_required (revoked / rejected). The durable
 # credential never appears in a URL. SEB only ever receives a fresh single-use code in the config's start
 # URL fragment (/seb#code=...), which the page redeems and scrubs.
 #
@@ -252,9 +255,43 @@ function Enroll-Exchange($cred) {
       try { $statusCode = [int]$resp.StatusCode } catch { $statusCode = $null }
     }
     if ($statusCode -eq 401) { Write-PilotLog 'gate rejected enrollment'; return @{ outcome = 'rejected' } }
-    Write-PilotLog 'gate request failed'
-    return @{ outcome = 'transient'; message = $_.Exception.Message }
+    $reason = $_.Exception.Message
+    if ($statusCode) { $reason = "HTTP $statusCode $reason" }
+    Write-PilotLog "gate request failed: $reason"
+    return @{ outcome = 'transient'; message = $reason }
   }
+}
+
+# Wait until the dashboard answers (GET /api/seb/version), every 10 s for up to 3 minutes. Right after
+# logon the Wi-Fi is often not connected yet. Returns $true when it answered.
+function Wait-Dashboard {
+  $deadline = [DateTime]::UtcNow.AddMinutes(3)
+  $try = 0
+  while ($true) {
+    $try++
+    try {
+      Invoke-WebRequest -Uri "$Dashboard/api/seb/version" -UseBasicParsing -TimeoutSec 10 | Out-Null
+      Write-PilotLog "dashboard reachable (check $try)"
+      return $true
+    } catch {
+      Write-PilotLog "dashboard not reachable yet (check $try): $($_.Exception.Message)"
+    }
+    if ([DateTime]::UtcNow -ge $deadline) { return $false }
+    Start-Sleep -Seconds 10
+  }
+}
+
+# The gate request, retried on a transient result: 1 try plus 5 retries, 15 s apart. An 'ok' or
+# 'rejected' result is returned at once.
+function Invoke-GateWithRetry($cred) {
+  $res = $null
+  for ($attempt = 1; $attempt -le 6; $attempt++) {
+    $res = Enroll-Exchange $cred
+    if ($res.outcome -ne 'transient') { return $res }
+    Write-PilotLog "gate transient (attempt $attempt of 6): $($res.message)"
+    if ($attempt -lt 6) { Start-Sleep -Seconds 15 }
+  }
+  return $res
 }
 
 # Act on the exchange result: launch SEB only when the gate says pending; otherwise leave the desktop.
@@ -269,9 +306,11 @@ function Invoke-GateResult($res) {
       exit 0
     }
     'transient' {
-      # Timeout / offline / server error: keep the enrollment, do not launch, try again next logon.
+      # Still failing after the retries: keep the enrollment, do not launch, and exit non-zero so Task
+      # Scheduler's Last Run Result shows the failure. The next logon or daily trigger tries again.
+      Write-PilotLog "gate failed after retries: $($res.message)"
       Write-Warning "Could not reach the dashboard ($($res.message)). Keeping enrollment; try again later."
-      exit 0
+      exit 2
     }
     'rejected' { return } # handled by the caller (clear + re-enroll)
   }
@@ -279,7 +318,8 @@ function Invoke-GateResult($res) {
 
 $cred = Load-Cred
 if ($cred) {
-  $res = Enroll-Exchange $cred
+  if (-not (Wait-Dashboard)) { Write-PilotLog 'dashboard did not answer within 3 minutes; trying the gate anyway' }
+  $res = Invoke-GateWithRetry $cred
   if ($res.outcome -ne 'rejected') { Invoke-GateResult $res }  # ok/transient exit inside
   Clear-Cred  # explicit 401 enroll_required only -> fall through to first-time enrollment
 }
@@ -299,7 +339,7 @@ try {
   Save-Cred @{ id = $r.enrollment.id; secret = $r.enrollment.secret }
 } catch { Write-Error "Check In failed: $($_.Exception.Message)"; exit 1 }
 
-$res = Enroll-Exchange (Load-Cred)
+$res = Invoke-GateWithRetry (Load-Cred)
 if ($res.outcome -eq 'rejected') { Clear-Cred; Write-Error 'Enrollment was rejected right after linking. Try again.'; exit 1 }
 Invoke-GateResult $res
 '@
@@ -491,11 +531,18 @@ function New-TaskXml([string]$description, [string]$arguments, [bool]$daily) {
     if ($next -le $now.DateTime) { $next = $next.AddDays(1) }
     $boundary = [DateTimeOffset]::new($next, $ist.GetUtcOffset($next)).ToString(
       "yyyy-MM-dd'T'HH:mm:sszzz", [Globalization.CultureInfo]::InvariantCulture)
-    $calendar = "<CalendarTrigger><StartBoundary>$boundary</StartBoundary><Enabled>true</Enabled><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>"
+    # A second daily trigger at 09:05 IST: a retry for a laptop whose network was not ready at 09:00.
+    $next905 = $now.Date.AddHours(9).AddMinutes(5)
+    if ($next905 -le $now.DateTime) { $next905 = $next905.AddDays(1) }
+    $boundary905 = [DateTimeOffset]::new($next905, $ist.GetUtcOffset($next905)).ToString(
+      "yyyy-MM-dd'T'HH:mm:sszzz", [Globalization.CultureInfo]::InvariantCulture)
+    $calendar = "<CalendarTrigger><StartBoundary>$boundary</StartBoundary><Enabled>true</Enabled><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>" +
+      "<CalendarTrigger><StartBoundary>$boundary905</StartBoundary><Enabled>true</Enabled><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>"
   }
   $encodedArgs = [Security.SecurityElement]::Escape($arguments)
   $encodedShell = [Security.SecurityElement]::Escape($shell)
-  $limit = if ($daily) { 'PT4M' } else { 'PT0S' }
+  # The SEB launcher may wait up to 3 minutes for the network and retry the gate for about 3 more.
+  $limit = if ($daily) { 'PT10M' } else { 'PT0S' }
   return @"
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><Description>$description</Description></RegistrationInfo>
@@ -732,7 +779,7 @@ function Ensure-Seb {
 $common = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned'
 $launcherArgs = "$common -File `"$launcher`" -Dashboard `"$dashboard`" -SebConfig `"$profile`" -Automatic -PilotLog `"$launcherLog`""
 $watcherArgs = "$common -File `"$watcher`""
-$sebXml = New-TaskXml 'USAIndiaCFO training at sign-in and at 09:00 IST.' $launcherArgs $true
+$sebXml = New-TaskXml 'USAIndiaCFO training at sign-in and at 09:00 and 09:05 IST.' $launcherArgs $true
 $watcherXml = New-TaskXml 'USAIndiaCFO ActivityWatch dashboard bridge at sign-in.' $watcherArgs $false
 
 if ($Mode -eq 'Check') {
@@ -745,7 +792,8 @@ if ($Mode -eq 'Check') {
       $parsedProfile.plist.dict.string -notcontains '__ADMIN_QUIT_HASH__') { throw 'The kiosk profile did not pass its configuration check.' }
   if ($parsedSeb.Task.Triggers.LogonTrigger.UserId -ne $sid -or
       $parsedWatcher.Task.Triggers.LogonTrigger.UserId -ne $sid -or
-      $parsedSeb.Task.Triggers.CalendarTrigger.StartBoundary -notmatch 'T09:00:00\+05:30$' -or
+      -not (@($parsedSeb.Task.Triggers.CalendarTrigger | ForEach-Object { $_.StartBoundary }) -match 'T09:00:00\+05:30$') -or
+      -not (@($parsedSeb.Task.Triggers.CalendarTrigger | ForEach-Object { $_.StartBoundary }) -match 'T09:05:00\+05:30$') -or
       $parsedWatcher.Task.Triggers.CalendarTrigger) { throw 'The scheduled task checks failed.' }
   $edition = Get-ItemPropertyValue 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name EditionID
   Write-Host "Windows edition: $edition"
@@ -917,7 +965,7 @@ try {
 
 if ($noActivityWatch) {
   Write-Host 'Setup registered the training task for this employee (32-bit Windows: no activity watcher, no automatic timesheet).'
-  Write-Host 'Training checks at the next sign-in and daily at 09:00 IST.'
+  Write-Host 'Training checks at the next sign-in and daily at 09:00 and 09:05 IST.'
 } else {
   Write-Host 'Setup registered the watcher and training tasks for this employee.'
   Write-Host 'ActivityWatch bridge started. Training checks at the next sign-in and daily at 09:00 IST.'
