@@ -539,17 +539,23 @@ export function StrategyView({ s, onChanged, active = true }: { s: any; onChange
         </Section>
       )}
 
-      {/* SXO: search experience */}
-      {p.sxo?.items?.length > 0 && (
-        <Section title="SXO: search experience" description="Pages where visits from search do not succeed (low engagement, no conversions, low click-through, rage or dead clicks, slow on mobile), with the fix and what it should change.">
+      {/* SXO plan: always shown (and linked from the section bar), with a note on plans made before SXO */}
+      <Section title="SXO plan (search experience)" description="Pages where visits from search do not succeed (low engagement, no conversions, low click-through, rage or dead clicks, slow on mobile), with the fix and what it should change. SXO targets are in section 9.">
+        {!(p.sxo?.items?.length > 0) ? (
+          <div className="text-sm text-muted-foreground">
+            {Number(plan.schema) >= 3
+              ? 'No SXO fixes in this plan: the data showed no page with a measured search-experience problem.'
+              : 'This plan was made before SXO became part of the monthly strategy. Generate a new strategy to get its SXO plan, SXO targets and SXO tags. Live SXO numbers are on Reports > SXO.'}
+          </div>
+        ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead><tr className="border-b"><th className="p-1">Page</th><th className="p-1">Signal (data)</th><th className="p-1">Problem</th><th className="p-1">Fix</th><th className="p-1">Expected effect</th><th className="p-1">Who</th></tr></thead>
               <tbody>{p.sxo.items.map((x: any, i: number) => <tr key={i} className="border-b align-top"><td className="p-1 break-all">{x.page}</td><td className="p-1">{x.signal}</td><td className="p-1">{x.problem}</td><td className="p-1">{x.fix}</td><td className="p-1">{x.expectedEffect}</td><td className="p-1">{x.owner}</td></tr>)}</tbody>
             </table>
           </div>
-        </Section>
-      )}
+        )}
+      </Section>
 
       {/* Review of the admin's and managers' changes */}
       {Array.isArray(p.teamChangesReview) && (
@@ -694,7 +700,7 @@ export function StrategyView({ s, onChanged, active = true }: { s: any; onChange
       </Section>
 
       {/* 9 */}
-      <Section title="9. Monthly targets" description="Every SEO, AEO and GEO target must be higher than last month's actual. Organic leads are a signal only.">
+      <Section title="9. Monthly targets" description="Every SEO, AEO, GEO and SXO target must be higher than last month's actual. Organic leads are a signal only.">
         <EditTable
           rows={p.targets}
           editing={editing}
@@ -1079,7 +1085,7 @@ export default function StrategyTab({ active = true }: { active?: boolean }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="mr-auto text-lg font-semibold">Monthly SEO, AEO and GEO Strategy</h2>
+        <h2 className="mr-auto text-lg font-semibold">Monthly SEO, AEO, GEO and SXO Strategy</h2>
         {list.length > 0 && (
           <select className="h-8 rounded-lg border bg-background px-2 text-sm" value={openId ?? ''} onChange={(e) => setOpenId(Number(e.target.value))}>
             {list.map((s) => <option key={s.id} value={s.id}>{s.period} ({s.status.replace('_', ' ')}, v{s.version})</option>)}
