@@ -3,7 +3,7 @@ import prisma from '@/lib/prisma';
 import * as activity from '@/lib/activity';
 import { getMe } from '@/lib/auth';
 import { isTrainee, markLessonOpen, markRead, playGame, runTrainingDay, saveProgress, setLevel, startTest, submitTest } from '@/lib/associateTraining';
-import { addRemark, isViewer, liveTests, reportCsv, teamReport, trainingView, visibleEmails } from '@/lib/associateTrainingView';
+import { addRemark, isViewer, liveTests, reportCsv, reviewSheetCsv, teamReport, trainingView, visibleEmails } from '@/lib/associateTrainingView';
 import { trainingGate } from '@/lib/trainingGate';
 import { getCatalogue } from '@/lib/uicCatalogue';
 import { methodNotAllowed } from '../_lib/http';
@@ -26,6 +26,12 @@ export async function GET(req: NextRequest) {
   if (req.nextUrl.searchParams.get('live')) {
     if (!isViewer(me.role)) return NextResponse.json({ error: 'Only the admin or a manager can watch tests.' }, { status: 403 });
     return NextResponse.json({ live: await liveTests(me) });
+  }
+  if (req.nextUrl.searchParams.get('report') === 'review') {
+    // The in-person review sheet: capability, strong and weak topics, lessons read, questions to ask.
+    if (!isViewer(me.role)) return NextResponse.json({ error: 'Only the admin or a manager can download the review sheet.' }, { status: 403 });
+    const only = await visibleEmails(me);
+    return new NextResponse(await reviewSheetCsv(only), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="training-review-sheet-${new Date().toISOString().slice(0, 10)}.csv"` } });
   }
   if (req.nextUrl.searchParams.get('report') === 'csv') {
     if (!isViewer(me.role)) return NextResponse.json({ error: 'Only the admin or a manager can download the report.' }, { status: 403 });

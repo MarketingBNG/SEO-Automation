@@ -335,6 +335,126 @@ export function reportCsv(rows: ReportRow[]): string {
   return [head.join(','), ...lines].join('\n') + '\n';
 }
 
+// The in-person review sheet (admin and managers): for each person, a summary row (capability, scores,
+// strengths, weak topics, lessons read and not read) and one row per lesson they had (assigned in a
+// test, read, or assigned now): read or not, their score on that lesson's questions, strong/OK/weak,
+// still weak after reading, the answers they got wrong, questions to ask in person and what a good
+// answer covers. Practice tests from before the fresh start are left out.
+export async function reviewSheetCsv(only?: Set<string> | null): Promise<string> {
+  const rows = await teamReport(only);
+  const emails = rows.map((r) => r.email);
+  const [tests, reads, profiles] = await Promise.all([
+    prisma.training_tests.findMany({ where: { email: { in: emails }, status: 'done', kind: { not: 'qa' }, day: { gte: TRAINING_FRESH_START } }, orderBy: [{ day: 'asc' }, { id: 'asc' }] }),
+    prisma.training_reads.findMany({ where: { email: { in: emails } }, select: { email: true, lesson_id: true, read_at: true } }),
+    prisma.training_profiles.findMany({ where: { email: { in: emails } } }),
+  ]);
+  const lessonIds = new Set<number>();
+  const testedBy = new Map<string, Set<number>>();
+  for (const t of tests) {
+    const ids = String(t.lesson_ids || '').split(',').map(Number).filter(Boolean);
+    if (t.lesson_id) ids.push(t.lesson_id);
+    const set = testedBy.get(t.email) || new Set<number>();
+    for (const id of ids) { set.add(id); lessonIds.add(id); }
+    testedBy.set(t.email, set);
+  }
+  const readBy = new Map<string, Map<number, string>>();
+  for (const r of reads) {
+    lessonIds.add(r.lesson_id);
+    const m = readBy.get(r.email) || new Map<number, string>();
+    m.set(r.lesson_id, r.read_at);
+    readBy.set(r.email, m);
+  }
+  const assignedNow = new Map<string, number[]>();
+  for (const p of profiles) {
+    const ids = Object.values(lessonIdsOf(p)).filter((x): x is number => Boolean(x));
+    assignedNow.set(p.email, ids);
+    ids.forEach((id) => lessonIds.add(id));
+  }
+  const lessons = lessonIds.size ? await prisma.training_lessons.findMany({ where: { id: { in: [...lessonIds] }, day: { gte: TRAINING_FRESH_START } } }) : [];
+  const lessonById = new Map<number, any>(lessons.map((l: any) => [l.id, l]));
+  // Every question id (multiple-choice and typed) to its lesson, and the question itself.
+  const qLesson = new Map<string, number>();
+  const qById = new Map<string, Question>();
+  for (const l of lessons) {
+    const qs: Question[] = [...(json(l.questions, []) || []), ...((json(l.extras, {}) || {}).written || []).map((q: any) => ({ ...q, kind: 'written' }))];
+    for (const q of qs) if (q?.id) { qLesson.set(q.id, l.id); qById.set(q.id, q); }
+  }
+  // Per person and lesson: how many questions they answered, how many right, and what they got wrong.
+  type Res = { right: number; all: number; wrong: string[]; wrongIds: string[] };
+  const resBy = new Map<string, Map<number, Res>>();
+  for (const t of tests) {
+    const answers = json(t.answers, {}) || {};
+    const grades = json(t.written_grades, {}) || {};
+    const written = json(t.written, {}) || {};
+    const m = resBy.get(t.email) || new Map<number, Res>();
+    for (const q of testQuestions(t)) {
+      const lid = qLesson.get(q.id);
+      if (!lid) continue;
+      const r = m.get(lid) || { right: 0, all: 0, wrong: [], wrongIds: [] };
+      r.all++;
+      if (q.kind === 'written') {
+        const sc = Number(grades[q.id]?.score ?? 0);
+        r.right += sc;
+        if (sc < 1) { r.wrong.push(`"${clip(q.q, 120)}": typed answer scored ${sc} of 1${written[q.id]?.text ? ` ("${clip(written[q.id].text, 120)}")` : ' (not answered)'}`); r.wrongIds.push(q.id); }
+      } else {
+        const picked = answers[q.id];
+        if (picked !== undefined && picked !== null && Number(picked) === q.answer) r.right++;
+        else { r.wrong.push(`"${clip(q.q, 120)}": ${picked === undefined || picked === null ? 'not answered' : `chose "${clip(q.options?.[Number(picked)] || '', 80)}"`}; right: "${clip(q.options?.[q.answer] || '', 80)}"`); r.wrongIds.push(q.id); }
+      }
+      m.set(lid, r);
+    }
+    resBy.set(t.email, m);
+  }
+  const verdictOf = (p: number | null) => (p === null ? 'Not tested yet' : p >= 80 ? 'Strong' : p >= 60 ? 'OK' : 'Weak');
+  const capability = (avg: number | null) => (avg === null ? 'Not enough tests yet' : avg >= 80 ? 'Strong: can handle this work with light review' : avg >= 60 ? 'Developing: needs review on weak topics' : 'Needs support: go through the weak topics in person');
+  const goodAnswer = (q: Question) => (q.kind === 'written' ? `${clip(q.model || '', 300)}${q.points?.length ? ` Key points: ${q.points.join('; ')}` : ''}` : `${clip(q.options?.[q.answer] || '', 150)}${q.explain ? `. Why: ${clip(q.explain, 220)}` : ''}`);
+
+  const head = ['Employee', 'Email', 'Row', 'Level', 'Capability', 'Average last 5 tests (%)', 'Trend (points)', 'Recall / Apply / Judge (%)', 'Strong topics', 'Weak topics', 'Lessons read', 'Lessons not read', 'AI verdict', 'Lesson date', 'Track', 'Topic', 'Lesson', 'Read', 'Questions answered on this lesson', 'Score on this lesson (%)', 'Result', 'Still weak after reading', 'Answers they got wrong', 'Questions to ask in person', 'What a good answer covers'];
+  const out: string[][] = [];
+  for (const r of rows) {
+    const read = readBy.get(r.email) || new Map<number, string>();
+    const mine = new Set<number>([...(testedBy.get(r.email) || []), ...read.keys(), ...(assignedNow.get(r.email) || [])]);
+    const myLessons = [...mine].map((id) => lessonById.get(id)).filter(Boolean).sort((a: any, b: any) => (a.day === b.day ? a.track.localeCompare(b.track) : b.day.localeCompare(a.day)));
+    const notRead = myLessons.filter((l: any) => !read.has(l.id));
+    const sk = r.skills || {};
+    out.push([
+      r.name || r.email, r.email, 'SUMMARY', String(r.level), capability(r.average), r.average === null ? '' : String(r.average), r.trend === null ? '' : String(r.trend),
+      `${sk.recall ?? '-'} / ${sk.apply ?? '-'} / ${sk.judge ?? '-'}`,
+      r.strengths.join('; '), r.weak.join('; '),
+      `${myLessons.length - notRead.length} of ${myLessons.length}`, notRead.map((l: any) => `${l.day} ${l.title}`).join('; '),
+      r.verdict?.text ? clip(`${r.verdict.text}${r.verdict.focus ? ` Focus: ${r.verdict.focus}` : ''}`, 500) : '',
+      '', '', '', '', '', '', '', '', '', '', '', '',
+    ]);
+    for (const l of myLessons) {
+      const res = resBy.get(r.email)?.get(l.id);
+      const p = res && res.all ? Math.round((res.right / res.all) * 100) : null;
+      const verdict = verdictOf(p);
+      const wasRead = read.has(l.id);
+      // In-person questions: the ones they got wrong first, then the lesson's harder (apply, judge,
+      // typed) questions, at most 3.
+      const lessonQs: Question[] = [...(json(l.questions, []) || []), ...((json(l.extras, {}) || {}).written || []).map((q: any) => ({ ...q, kind: 'written' }))];
+      const wrongQs = (res?.wrongIds || []).map((id) => qById.get(id)).filter((q): q is Question => Boolean(q));
+      const harder = lessonQs.filter((q) => q.kind === 'written' || q.skill === 'judge' || q.skill === 'apply');
+      const ask: Question[] = [];
+      for (const q of [...wrongQs, ...harder, ...lessonQs]) if (ask.length < 3 && !ask.some((x) => x.id === q.id)) ask.push(q);
+      out.push([
+        r.name || r.email, r.email, 'LESSON', '', '', '', '', '', '', '', '', '', '',
+        l.day, TRACK_LABEL[l.track as Track] || l.track, l.topic || '', l.title,
+        wasRead ? `Yes (${String(read.get(l.id)).slice(0, 10)})` : 'Not read',
+        res ? `${Math.round(res.right * 10) / 10} of ${res.all} right` : 'Not tested yet',
+        p === null ? '' : String(p), verdict,
+        wasRead && verdict === 'Weak' ? 'Yes' : '',
+        (res?.wrong || []).join(' | '),
+        ask.map((q, i) => `${i + 1}) ${clip(q.q, 220)}`).join(' '),
+        ask.map((q, i) => `${i + 1}) ${goodAnswer(q)}`).join(' '),
+      ]);
+    }
+  }
+  // A byte-order mark so Excel opens the file as UTF-8 (rupee signs and names show correctly).
+  return '\ufeff' + [head.map(csvCell).join(','), ...out.map((row) => row.map(csvCell).join(','))].join('\n') + '\n';
+}
+const clip = (s: unknown, n: number) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+
 // Every lesson's walkthrough and videos, by track and topic (newest first).
 async function library(audience: string | null) {
   const rows = await prisma.training_lessons.findMany({ where: audience ? { audience } : {}, orderBy: [{ day: 'desc' }, { level: 'asc' }], take: 200, select: { id: true, day: true, level: true, track: true, audience: true, topic: true, title: true, content_html: true, extras: true } });

@@ -398,3 +398,36 @@ test('scores move the level up and down with history; surprise test, games and t
     await prisma.training_lessons.deleteMany({ where: { id: { in: lessons } } });
   }
 });
+
+test('the in-person review sheet: summary, lessons read and not read, weak after reading, questions to ask', { skip: !db }, async () => {
+  const prisma = (await import('../lib/prisma')).default as any;
+  const { reviewSheetCsv } = await import('../lib/associateTrainingView');
+  const email = 'review.sheet@x.com';
+  for (const t of ['training_tests', 'training_reads', 'training_lessons', 'training_profiles']) await prisma.$executeRawUnsafe(`DELETE FROM ${t} WHERE ${t === 'training_lessons' ? "title LIKE 'RS %'" : `email = '${email}'`}`).catch(() => {});
+  await prisma.team_members.upsert({ where: { email }, create: { email, name: 'Review Sheet', role: 'user', blocked: false }, update: {} });
+  await prisma.training_profiles.create({ data: { email, name: 'Review Sheet', level: 2 } });
+  const q = (id: string, text: string, skill = 'recall') => ({ id, q: text, options: ['right one', 'wrong one'], answer: 0, explain: `because ${id}`, skill });
+  const fbar = await prisma.training_lessons.create({ data: { day: '2026-12-01', level: 2, title: 'RS FBAR basics', content_html: '<p>x</p>', questions: JSON.stringify([q('rs-fbar-1', 'What is the FBAR threshold?'), q('rs-fbar-2', 'Who files FBAR?', 'judge')]), track: 'technical', topic: 'FBAR', extras: JSON.stringify({ written: [{ id: 'rs-fbar-w1', q: 'Explain FBAR to a client', model: 'US persons report foreign accounts over US$10,000 in total.', points: ['US persons', 'US$10,000 aggregate'] }] }) } });
+  const itin = await prisma.training_lessons.create({ data: { day: '2026-12-02', level: 2, title: 'RS ITIN steps', content_html: '<p>x</p>', questions: JSON.stringify([q('rs-itin-1', 'Which form applies for an ITIN?')]), track: 'technical', topic: 'ITIN', extras: '{}' } });
+  await prisma.training_reads.create({ data: { email, lesson_id: fbar.id } });
+  // FBAR read, but one question wrong and the typed answer half right: 1.5 of 3 = 50%, weak after reading.
+  const qs = [...JSON.parse(fbar.questions), { id: 'rs-fbar-w1', q: 'Explain FBAR to a client', options: [], answer: -1, explain: '', kind: 'written', model: 'US persons report foreign accounts over US$10,000 in total.', points: ['US persons'] }, ...JSON.parse(itin.questions)];
+  await prisma.training_tests.create({ data: { email, day: '2026-12-03', level: 2, questions: JSON.stringify(qs), answers: JSON.stringify({ 'rs-fbar-1': 0, 'rs-fbar-2': 1, 'rs-itin-1': 0 }), score: 2, total: 4, status: 'done', kind: 'daily', lesson_ids: `,${fbar.id},${itin.id},`, written: JSON.stringify({ 'rs-fbar-w1': { text: 'foreign accounts' } }), written_grades: JSON.stringify({ 'rs-fbar-w1': { score: 0.5, reason: 'partly' } }) } });
+  const csv = await reviewSheetCsv(new Set([email]));
+  assert.ok(csv.startsWith('﻿'), 'UTF-8 mark for Excel');
+  const lines = csv.trim().split('\n');
+  assert.match(lines[0], /Employee,Email,Row,Level,Capability/);
+  const summary = lines.find((l) => l.includes(',SUMMARY,'))!;
+  assert.match(summary, /1 of 2/, 'one of two lessons read');
+  assert.match(summary, /RS ITIN steps/, 'the unread lesson is named');
+  const fbarRow = lines.find((l) => l.includes(',LESSON,') && l.includes('RS FBAR basics'))!;
+  assert.match(fbarRow, /Yes \(/);
+  assert.match(fbarRow, /1\.5 of 3 right/);
+  assert.match(fbarRow, /,50,Weak,Yes,/, 'weak even after reading');
+  assert.match(fbarRow, /Who files FBAR\?/, 'the wrong answer is listed and asked in person');
+  assert.match(fbarRow, /right: ""right one""/);
+  assert.match(fbarRow, /because rs-fbar-2/, 'what a good answer covers');
+  const itinRow = lines.find((l) => l.includes(',LESSON,') && l.includes('RS ITIN steps'))!;
+  assert.match(itinRow, /Not read/);
+  assert.match(itinRow, /,100,Strong,/);
+});

@@ -1076,6 +1076,9 @@ function TeamReport({ data, person, setPerson, admin, openReview }: { data: any;
           <a className={buttonVariants({ variant: 'outline', size: 'sm' })} href="/api/associate-training?report=csv" download>
             <Download className="size-4" /> CSV
           </a>
+          <a className={buttonVariants({ variant: 'outline', size: 'sm' })} href="/api/associate-training?report=review" download title="For in-person reviews: each person's capability, strong and weak topics, lessons read and not read, the answers they got wrong, questions to ask and what a good answer covers">
+            <Download className="size-4" /> In-person review sheet
+          </a>
           {data.canManage && (
             <Button variant="outline" size="sm" onClick={() => admin('run')}>
               <RefreshCw className="size-4" /> Prepare today now
