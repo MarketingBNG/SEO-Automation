@@ -55,7 +55,9 @@ export function costOf(model: string, usage: any, { batch = false } = {}) {
       (usage.cache_read_input_tokens || 0) * p.cacheRead +
       (usage.cache_creation_input_tokens || 0) * p.input * 1.25) /
     1e6;
-  return (batch ? tokens / 2 : tokens) + (searches * WEB_SEARCH_PER_1000) / 1000;
+  // Fast mode (usage.speed === 'fast') bills tokens at twice the standard rate.
+  const speedFactor = usage.speed === 'fast' ? 2 : 1;
+  return (batch ? tokens / 2 : tokens) * speedFactor + (searches * WEB_SEARCH_PER_1000) / 1000;
 }
 
 export async function recordUsage({ model, usage, feature = 'other', batch = false }: { model: string; usage: any; feature?: string; batch?: boolean }) {

@@ -276,6 +276,10 @@ export function isTransient(err: any) {
 type Activity = { part: number; searches: number; chars: number; retries: number; lastEventAt: number; note?: string };
 // A stream that sends nothing for this long is treated as dead and started again. Long thinking at
 // maximum effort can be silent for minutes (the SDK also drops keep-alive pings), so 10 minutes.
+// Fast mode switched off for a while after the API refused it (see callClaudeLive).
+const fastState = globalThis as any;
+const fastOff = () => Date.now() < (fastState.__claudeFastOffUntil || 0);
+const setFastOff = (ms: number) => { fastState.__claudeFastOffUntil = Date.now() + ms; };
 const IDLE_MS = () => Math.max(60000, Number(process.env.CLAUDE_IDLE_TIMEOUT_MS) || 10 * 60 * 1000);
 
 // The system prompt and the first user message (the research brief) are the same on every
@@ -417,8 +421,13 @@ async function callClaudeLive(systemPrompt, userMessages, signal, { maxUses = 8,
     // system prompt and article; caching them makes each re-read cost a tenth (same request, same answer).
     const longFirst = typeof conversation[0]?.content === 'string' && conversation[0].content.length > 15000;
     const cached = cache || maxUses >= 10 || (maxUses >= 4 && longFirst) ? withCache(systemPrompt, conversation) : { system: systemPrompt, messages: conversation };
-    const params = {
+    // Fast mode: the same model writes its answer up to about 2.5x faster (same output, 2x the token
+    // price). Used for Claude Opus 5.5 on live calls (not batch). CLAUDE_FAST_MODE=off turns it off. If
+    // the API refuses it (its own rate limit or not available), the call goes on at normal speed.
+    const fast = !batch && model === 'claude-opus-5-5' && process.env.CLAUDE_FAST_MODE !== 'off' && !fastOff();
+    const params: any = {
       model,
+      ...(fast ? { speed: 'fast' } : {}),
       max_tokens: 32000,
       // Haiku has no server-side refusal fallback.
       ...(/haiku/.test(model) ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }),
@@ -482,6 +491,14 @@ async function callClaudeLive(systemPrompt, userMessages, signal, { maxUses = 8,
         if (partial) await recordUsage({ model: (stream as any).currentMessage?.model || model, usage: partial, feature }).catch(() => {});
         if (signal?.aborted) throw err; // stopped by the user
         if (!stalled && (err?.name === 'AbortError' || err?.name === 'APIUserAbortError')) throw err;
+        // Fast mode refused (its separate rate limit, or not offered for this request): carry on at
+        // normal speed straight away. A 400 about it switches fast mode off for an hour.
+        if (params.speed === 'fast' && (err?.status === 429 || (err?.status === 400 && /speed|fast/i.test(String(err?.message))))) {
+          if (err?.status === 400) setFastOff(60 * 60 * 1000);
+          delete params.speed;
+          console.warn(`Claude call: fast mode refused (${err?.status}); continuing at normal speed.`);
+          continue;
+        }
         await onApiError(err, clientKeyKind(client));
         if (attempt >= 4 && stalled) {
           throw Object.assign(new Error(`The AI sent nothing for ${Math.round(idleMs / 60000)} minutes, ${attempt + 1} times in a row. Try again, or raise CLAUDE_IDLE_TIMEOUT_MS.`), { cause: err });
@@ -1170,61 +1187,67 @@ No em dashes. Return ONLY: ===TITLE===<title>===META===<meta description>===CONT
 // then one more clean full check, by the other model, is enough (K6: two different models agree).
 async function verifyAndCorrect(draft, { signal, mustCheckOf = (_html) => [], check = factCheckDraft, correct = correctClaims, maxRounds = FACT_CHECK_ROUNDS(), startClean = 0, onActivity }: any = {}) {
   let current = { title: draft.title, meta: draft.meta, content: draft.content };
-  let clean = Math.max(0, Math.min(1, Number(startClean) || 0));
-  // Full checks alternate models (FACT, SECOND, FACT...; or SECOND first when the inline check by
-  // FACT already counts), so two clean full checks in a row always come from two different models.
-  let fullRounds = clean;
+  // startClean: the writer's inline check by FACT_CHECK_MODEL already passed on this exact text, so
+  // the first full round needs only the second model.
+  let firstCounted = Math.max(0, Math.min(1, Number(startClean) || 0)) === 1;
   let targets: string[] | null = null; // sentences changed by the last correction
-  let brief = ''; // the topic brief, built in the first round and reused after
+  let brief: any = ''; // the topic brief (a promise while it is being built), shared by both models
   const log = [];
   const corrected: any[] = []; // claims found wrong, remembered once the corrected article passes
   for (let round = 1; round <= maxRounds; round++) {
     const all = mustCheckOf(current.content);
     const targeted = Boolean(targets && targets.length);
     const mustCheck = targeted ? targets : all;
-    const model = targeted ? FACT_CHECK_MODEL() : fullRounds % 2 === 0 ? FACT_CHECK_MODEL() : SECOND_CHECK_MODEL();
-    onActivity?.({ round, model, note: targeted ? `re-checking ${mustCheck.length} corrected sentence(s), round ${round}` : `full check round ${round}` });
-    const result = await check({ ...current, facts: draft.facts || [] }, signal, { mustCheck, model, onActivity, targeted, brief });
-    if (result.brief) brief = result.brief;
-    const bad = result.checks.filter((c) => c.verdict !== 'correct');
+    // A full round runs both models AT THE SAME TIME on the same text (the same two independent checks
+    // as before, one after the other, so the same quality bar: the article passes only when both find
+    // nothing wrong), which saves a whole check's waiting time. Corrected sentences are re-checked by
+    // the first model alone.
+    const models = targeted ? [FACT_CHECK_MODEL()] : firstCounted ? [SECOND_CHECK_MODEL()] : [FACT_CHECK_MODEL(), SECOND_CHECK_MODEL()];
+    onActivity?.({ round, model: models.join(' + '), note: targeted ? `re-checking ${mustCheck.length} corrected sentence(s), round ${round}` : `full check round ${round} (${models.length > 1 ? 'two models in parallel' : models[0]})` });
+    // The real checker builds the topic brief once; both models wait for the same one.
+    if (!brief && !targeted && check === factCheckDraft && FACT_CHECK_MODE() !== 'grouped') brief = buildTopicBrief({ ...current, facts: draft.facts || [] }, signal).catch(() => '');
+    const results = await Promise.all(models.map((model) => check({ ...current, facts: draft.facts || [] }, signal, { mustCheck, model, onActivity, targeted, brief })));
+    brief = (await Promise.resolve(brief)) || results.find((r) => r.brief)?.brief || '';
+    const allChecks = results.flatMap((r) => r.checks || []);
+    const bad = allChecks.filter((c) => c.verdict !== 'correct');
     corrected.push(...bad.filter((x) => x.verdict === 'incorrect' && x.correction && x.claim));
-    // A figure sentence the checker skipped counts as unverified.
-    const checked = result.checks.map((c) => String(c.claim || '').toLowerCase());
-    const skipped = mustCheck.filter((sent) => !checked.some((c) => c && (sent.toLowerCase().includes(c) || c.includes(sent.toLowerCase().slice(0, 60)))));
-    log.push({ round, model: result.model || model, scope: targeted ? 'corrected sentences' : 'full', claims: result.checks.length, wrong: bad.length, skipped: skipped.length });
-    if (!targeted) fullRounds++;
+    // A figure sentence that EITHER model gave no verdict on counts as unverified (each model must
+    // check every sentence itself, exactly as when the two checks ran one after the other).
+    const covers = (r: any, sent: string) => (r.checks || []).some((x: any) => { const c = String(x.claim || '').toLowerCase(); return c && (sent.toLowerCase().includes(c) || c.includes(sent.toLowerCase().slice(0, 60))); });
+    const skipped = mustCheck.filter((sent) => results.some((r) => !covers(r, sent)));
+    results.forEach((r, i) => log.push({ round, model: r.model || models[i], scope: targeted ? 'corrected sentences' : 'full', claims: (r.checks || []).length, wrong: (r.checks || []).filter((c) => c.verdict !== 'correct').length, skipped: skipped.length }));
     if (!bad.length && !skipped.length) {
       if (targeted) {
-        targets = null; // corrections confirmed: back to full checks
+        targets = null; // corrections confirmed: back to a full round with both models
+        firstCounted = false;
         continue;
       }
-      clean++;
-      if (clean >= 2) {
-        await rememberFacts(result.checks, result.model || model).catch(() => 0);
-        // The corrections held through two clean checks: the Fact-Check agent remembers each one (and
-        // the Writer is given them), so the same claim is not written wrong again.
-        await import('./agentMemory')
-          .then(async (m) => {
-            for (const c of corrected.slice(0, 15))
-              await m.remember({ agent: 'fact-check', kind: 'mistake', title: String(c.claim).slice(0, 150), body: `Was wrong: "${String(c.claim).slice(0, 300)}". Correct: ${String(c.correction).slice(0, 400)}${c.source_url ? ` (source: ${c.source_url})` : ''}`, source: 'fact-check', sourceRef: draft.title ? `blog:${String(draft.title).slice(0, 80)}` : null });
-          })
-          .catch(() => {});
-        return { ok: true, rounds: round + (startClean ? 1 : 0), draft: current, log };
-      }
-      continue;
+      await rememberFacts(allChecks.filter((c) => c.verdict === 'correct'), results[0]?.model || models[0]).catch(() => 0);
+      // The corrections held through both models' clean checks: the Fact-Check agent remembers each one
+      // (and the Writer is given them), so the same claim is not written wrong again.
+      await import('./agentMemory')
+        .then(async (m) => {
+          for (const c of corrected.slice(0, 15))
+            await m.remember({ agent: 'fact-check', kind: 'mistake', title: String(c.claim).slice(0, 150), body: `Was wrong: "${String(c.claim).slice(0, 300)}". Correct: ${String(c.correction).slice(0, 400)}${c.source_url ? ` (source: ${c.source_url})` : ''}`, source: 'fact-check', sourceRef: draft.title ? `blog:${String(draft.title).slice(0, 80)}` : null });
+        })
+        .catch(() => {});
+      return { ok: true, rounds: round, draft: current, log };
     }
-    clean = 0;
+    firstCounted = false;
     if (!bad.length) {
       // Only skipped sentences: check exactly those again.
       targets = skipped;
       continue;
     }
     const before = new Set(all);
-    current = await correct(current, bad, signal);
+    // Both models' findings are fixed together; the same claim found by both is fixed once.
+    const seenClaim = new Set<string>();
+    const uniqueBad = bad.filter((c) => { const k = String(c.claim || '').trim().toLowerCase(); if (seenClaim.has(k)) return false; seenClaim.add(k); return true; });
+    current = await correct(current, uniqueBad, signal);
     // The next round checks what the correction changed, plus anything that was skipped.
     const changed = mustCheckOf(current.content).filter((sent) => !before.has(sent));
     const next = [...new Set([...changed, ...skipped])];
-    targets = next.length ? next : null; // nothing identifiable changed: a full check runs
+    targets = next.length ? next : null; // nothing identifiable changed: a full round runs
   }
   return { ok: false, rounds: maxRounds, draft: current, log };
 }

@@ -21,17 +21,18 @@ test('a wrong figure is corrected, then two clean checks pass', async () => {
   const verifyAndCorrect = await load();
   const r = await verifyAndCorrect(draft, { check, correct, mustCheckOf, maxRounds: 50 });
   assert.equal(r.ok, true);
-  // full: wrong -> corrected -> only the changed sentence re-checked: clean -> full clean -> full clean
-  assert.equal(r.rounds, 4);
-  assert.equal(checks, 4);
-  assert.deepEqual(r.log.map((l: any) => l.scope), ['full', 'corrected sentences', 'full', 'full']);
+  // round 1: both models in parallel find it wrong -> corrected; round 2: only the changed sentence
+  // re-checked, clean; round 3: both models in parallel, clean -> passes.
+  assert.equal(r.rounds, 3);
+  assert.equal(checks, 5);
+  assert.deepEqual(r.log.map((l: any) => l.scope), ['full', 'full', 'corrected sentences', 'full', 'full']);
   assert.ok(r.draft.content.includes('April 15'));
 });
 
-test('one clean pass is not enough; a skipped figure sentence is not clean', async () => {
+test('both models must give a verdict; a skipped figure sentence is not clean', async () => {
   let n = 0;
-  // Round 1 full clean, round 2 skips the sentence, round 3 re-checks just that sentence,
-  // rounds 4 and 5 are two full clean checks in a row.
+  // Round 1: both models in parallel, one clean and one that skips the sentence -> round 2 re-checks
+  // just that sentence -> round 3: both models in parallel, clean.
   const check = async () => {
     n++;
     return { checks: n === 2 ? [] : [{ claim: 'The FBAR filing deadline is April 30.', verdict: 'correct' }] };
@@ -39,8 +40,30 @@ test('one clean pass is not enough; a skipped figure sentence is not clean', asy
   const verifyAndCorrect = await load();
   const r = await verifyAndCorrect(draft, { check, correct: async (d: any) => d, mustCheckOf, maxRounds: 50 });
   assert.equal(r.ok, true);
-  assert.equal(r.rounds, 5);
+  assert.equal(r.rounds, 3);
   assert.deepEqual(r.log.map((l: any) => l.scope), ['full', 'full', 'corrected sentences', 'full', 'full']);
+});
+
+test('a claim found wrong by either model is corrected once, even when both find it', async () => {
+  let fixes = 0;
+  const check = async (d: any) => {
+    const wrong = d.content.includes('April 30');
+    return { checks: [{ claim: wrong ? 'The FBAR filing deadline is April 30.' : 'The FBAR filing deadline is April 15.', verdict: wrong ? 'incorrect' : 'correct', correction: 'April 15' }] };
+  };
+  const correct = async (d: any, bad: any[]) => { fixes++; assert.equal(bad.length, 1); return { ...d, content: d.content.replace('April 30', 'April 15') }; };
+  const verifyAndCorrect = await load();
+  const r = await verifyAndCorrect(draft, { check, correct, mustCheckOf, maxRounds: 10 });
+  assert.equal(r.ok, true);
+  assert.equal(fixes, 1);
+});
+
+test('startClean: the first full round needs only the second model', async () => {
+  let checks = 0;
+  const check = async () => { checks++; return { checks: [{ claim: 'The FBAR filing deadline is April 30.', verdict: 'correct' }] }; };
+  const verifyAndCorrect = await load();
+  const r = await verifyAndCorrect(draft, { check, correct: async (d: any) => d, mustCheckOf, maxRounds: 5, startClean: 1 });
+  assert.equal(r.ok, true);
+  assert.equal(checks, 1);
 });
 
 test('a claim that can never be verified is held after the round limit', async () => {
