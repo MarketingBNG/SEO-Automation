@@ -50,7 +50,7 @@ const bullets = (a) => (a.length ? `<ul>${a.map((x) => `<li>${esc(x)}</li>`).joi
 async function renderPerformanceHtml(p, business: any = null) {
   const L = p.seo.series.labels || [];
   const out: any[] = [];
-  out.push('<h1>SEO, AEO and GEO performance report</h1>');
+  out.push('<h1>SEO, AEO, GEO and SXO performance report</h1>');
   out.push(`<p>Period: ${esc(p.ranges.current.startDate)} to ${esc(p.ranges.current.endDate)}, compared with ${esc(p.ranges.previous.startDate)} to ${esc(p.ranges.previous.endDate)}. Generated ${esc(p.generatedAt.slice(0, 10))}.</p>`);
   // K12: the report starts with business results (Zoho), when Zoho is connected.
   if (business && !business.error) {
@@ -85,6 +85,17 @@ async function renderPerformanceHtml(p, business: any = null) {
   out.push('<h3>Where AI visits come from</h3>' + table(['Source', 'Visits'], p.geo.sources.map((s) => [s.source, s.sessions])));
   if (p.geo.overview?.rows?.length) out.push('<h3>Google AI Overviews for priority keywords</h3>' + table(['Keyword', 'AI Overview', 'Cites us'], p.geo.overview.rows.map((r) => [r.keyword, r.aiOverview ? 'yes' : 'no', r.citesUs ? 'yes' : 'no'])));
   out.push(`<p>${esc(p.geo.notMeasurable)}</p>`);
+
+  if (p.sxo) {
+    out.push('<h2>SXO: search experience (what happens after the click)</h2>' + kpiTable(p.sxo.kpis));
+    out.push(await chartImg({ title: 'Engagement rate of search visits (%)', labels: L, series: [{ name: 'Engagement rate %', values: p.sxo.series.engagementRate }] }));
+    if (p.sxo.noConversions?.length) out.push('<h3>Pages with search traffic but no conversions</h3>' + table(['Page', 'Search visits', 'Engagement rate %'], p.sxo.noConversions.map((r) => [r.page, r.sessions, r.engagementRate])));
+    if (p.sxo.lowEngagement?.length) out.push('<h3>Pages with low engagement</h3>' + table(['Page', 'Search visits', 'Engagement rate %', 'Seconds per visit'], p.sxo.lowEngagement.map((r) => [r.page, r.sessions, r.engagementRate, r.avgEngagementSec])));
+    if (p.sxo.lowCtr?.length) out.push('<h3>Page-1 results that searchers skip</h3>' + table(['Page', 'Impressions', 'Clicks', 'CTR %', 'Position'], p.sxo.lowCtr.map((r) => [r.page, r.impressions, r.clicks, r.ctr, r.position])));
+    if (p.sxo.clarity?.length) out.push('<h3>Frustration signals (Microsoft Clarity, last few days)</h3>' + table(['Signal', 'Share of sessions %', 'Sessions'], p.sxo.clarity.map((r) => [r.signal, r.sessionsPct, r.sessions])));
+    if (p.sxo.speed) out.push(`<p>Mobile speed (${esc(p.sxo.speed.url || '')}, checked ${esc(p.sxo.speed.checkedAt)}): performance score ${p.sxo.speed.score ?? '-'}; LCP ${esc(p.sxo.speed.lab?.lcp || '-')}, CLS ${esc(p.sxo.speed.lab?.cls || '-')}. Google's good thresholds: LCP 2.5 s or less, INP 200 ms or less, CLS 0.1 or less.</p>`);
+    out.push(`<p>${esc(p.sxo.notMeasurable)}</p>`);
+  }
   return out.join('\n');
 }
 

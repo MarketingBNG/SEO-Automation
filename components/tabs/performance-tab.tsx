@@ -3,7 +3,8 @@
 import { BusinessResults } from '@/components/shared/business-results';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { CartesianGrid, Line, LineChart as ReLineChart, ReferenceLine, XAxis, YAxis } from 'recharts';
-import { Download, Loader2, RefreshCcw } from 'lucide-react';
+import { BookOpen, Download, Loader2, RefreshCcw } from 'lucide-react';
+import { guideFor, GENERAL_RULES } from '@/lib/channelGuide';
 import { useRole } from '@/hooks/use-role';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -26,6 +27,7 @@ const PILLARS: Record<string, { title: string; sub: string }> = {
   seo: { title: 'SEO', sub: 'Rankings and search traffic (the classic Google results)' },
   aeo: { title: 'AEO', sub: 'Answer engines: question searches, People Also Ask and FAQs' },
   geo: { title: 'GEO', sub: 'Generative AI: visits from ChatGPT, Gemini and others, and AI Overviews' },
+  sxo: { title: 'SXO', sub: 'Search experience: whether visits from search engage, convert and find the page easy to use' },
 };
 
 const fmt = (n: any) => (n === null || n === undefined ? '-' : Number(n).toLocaleString('en-US'));
@@ -245,6 +247,63 @@ function GeoView({ p, split }: { p: any; split: number }) {
   );
 }
 
+function SxoView({ p, split }: { p: any; split: number }) {
+  const x = p.sxo;
+  if (!x) return <p className="text-sm text-muted-foreground">SXO numbers are not in this report yet. Refresh the report.</p>;
+  const pageLink = (r: any) => <span className="break-all">{r.page}</span>;
+  return (
+    <>
+      <Kpis kpis={x.kpis} />
+      <LineChart title="Engagement rate of search visits (%), per week" labels={x.series.labels} splitAt={split} series={[{ name: 'Engagement rate %', values: x.series.engagementRate }]} />
+      <LineChart title="Conversion rate of search visits (%), per week" labels={x.series.labels} splitAt={split} series={[{ name: 'Conversion rate %', values: x.series.conversionRate }]} />
+      <Table title="Pages with search traffic but no conversions" note="At least 20 search visits this period. Check the CTA matches the reader's decision and links to the service page." rows={x.noConversions} empty="No page with 20+ search visits went without a conversion." cols={[{ key: 'page', label: 'Page', render: pageLink }, { key: 'sessions', label: 'Search visits', muted: true }, { key: 'engagementRate', label: 'Engagement %', muted: true }, { key: 'avgEngagementSec', label: 'Seconds per visit', muted: true }]} />
+      <Table title="Pages with low engagement" note="Engagement rate under three quarters of the site's own rate. Check that the title matches the content and the answer comes in the first two paragraphs." rows={x.lowEngagement} empty="No page with 20+ search visits is far below the site's engagement rate." cols={[{ key: 'page', label: 'Page', render: pageLink }, { key: 'sessions', label: 'Search visits', muted: true }, { key: 'engagementRate', label: 'Engagement %', muted: true }, { key: 'avgEngagementSec', label: 'Seconds per visit', muted: true }]} />
+      <Table title="Page-1 results that searchers skip" note="Position 10 or better, 200+ impressions, CTR under half the site's own. Rewrite the title and meta description around the reader's situation and the answer." rows={x.lowCtr} empty="No page-1 result has an unusually low click-through rate." cols={[{ key: 'page', label: 'Page', render: pageLink }, { key: 'impressions', label: 'Impressions', muted: true }, { key: 'clicks', label: 'Clicks', muted: true }, { key: 'ctr', label: 'CTR %', muted: true }, { key: 'position', label: 'Position', muted: true }]} />
+      {x.clarity && <Table title={`Frustration signals (Microsoft Clarity, last few days${x.clarityTotal ? `, ${fmt(x.clarityTotal)} sessions` : ''})`} note="Open Clarity recordings and heatmaps for the pages concerned to see what people struggled with." rows={x.clarity} empty="Clarity returned no signals." cols={[{ key: 'signal', label: 'Signal' }, { key: 'sessionsPct', label: 'Share of sessions %', muted: true }, { key: 'sessions', label: 'Sessions', muted: true }]} />}
+      {x.speed && (
+        <p className="mt-3 text-sm">
+          Mobile speed ({x.speed.url}, checked {x.speed.checkedAt}): performance score {x.speed.score ?? '-'}; LCP {x.speed.lab?.lcp || '-'}, CLS {x.speed.lab?.cls || '-'}
+          {x.speed.field ? `; real users: LCP ${x.speed.field.lcp ?? '-'} ms, INP ${x.speed.field.inp ?? '-'} ms` : ''}. Google&apos;s good thresholds: LCP 2.5 s or less, INP 200 ms or less, CLS 0.1 or less.
+        </p>
+      )}
+      <p className="mt-3 text-sm text-muted-foreground">{x.notMeasurable}</p>
+    </>
+  );
+}
+
+// "How to read this page": the house standard for reading the channel's numbers like a professional,
+// what to do about them and how they enter the monthly strategy (lib/channelGuide.ts), with the whole
+// standard as an Excel file.
+function ReadingGuide({ view }: { view: string }) {
+  const g = guideFor(view);
+  if (!g) return null;
+  return (
+    <Card>
+      <details>
+        <summary className="flex cursor-pointer select-none items-center gap-2 px-6 py-4 font-semibold"><BookOpen className="size-4" />How to read this page: {g.title}</summary>
+        <CardContent className="space-y-4 text-sm">
+          <div><span className="font-semibold">What it is: </span>{g.what}</div>
+          <div><span className="font-semibold">Why it matters: </span>{g.why}</div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead><tr className="border-b"><th className="p-1">Number</th><th className="p-1">Source</th><th className="p-1">What it means</th><th className="p-1">How to read it</th><th className="p-1">Good looks like</th><th className="p-1">What to do</th></tr></thead>
+              <tbody>{g.metrics.map((m) => <tr key={m.metric} className="border-b align-top"><td className="p-1 font-medium">{m.metric}</td><td className="p-1">{m.source}</td><td className="p-1">{m.meaning}</td><td className="p-1">{m.howToRead}</td><td className="p-1">{m.good}</td><td className="p-1">{m.act}</td></tr>)}</tbody>
+            </table>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            <div><div className="font-semibold">Read it in this order</div><ol className="ml-5 list-decimal">{g.routine.map((r) => <li key={r}>{r}</li>)}</ol></div>
+            <div><div className="font-semibold">What moves it</div><ul className="ml-5 list-disc">{g.improve.map((r) => <li key={r}>{r}</li>)}</ul></div>
+            <div><div className="font-semibold">How it enters the monthly strategy</div><ul className="ml-5 list-disc">{g.intoStrategy.map((r) => <li key={r}>{r}</li>)}</ul></div>
+            <div><div className="font-semibold">Reading mistakes to avoid</div><ul className="ml-5 list-disc">{g.pitfalls.map((r) => <li key={r}>{r}</li>)}</ul></div>
+          </div>
+          <div><div className="font-semibold">Rules for reading any number</div><ul className="ml-5 list-disc">{GENERAL_RULES.map((r) => <li key={r}>{r}</li>)}</ul></div>
+          <a href="/api/performance/guide" className="inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-muted"><Download className="size-4" />Download the full standard (Excel)</a>
+        </CardContent>
+      </details>
+    </Card>
+  );
+}
+
 // The paragraph at the end of each report: what improved and why, which block, what did not and
 // why, and what is causing problems. Written by Claude from the report's own numbers.
 function WhyItChanged({ view, days }: { view: string; days: number }) {
@@ -332,10 +391,10 @@ export default function PerformanceTab({ view, onOpen }: { view: string; onOpen?
       <Card>
         <CardHeader className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
           <div className="space-y-1">
-            <CardTitle>{view === 'overall' ? 'Overall report: SEO, AEO and GEO' : `${pillar.title} performance`}</CardTitle>
+            <CardTitle>{view === 'overall' ? 'Overall report: SEO, AEO, GEO and SXO' : `${pillar.title} performance`}</CardTitle>
             <CardDescription>
               {view === 'overall'
-                ? 'How the website is doing in classic search (SEO), answer engines (AEO) and generative AI (GEO), against the previous period.'
+                ? 'How the website is doing in classic search (SEO), answer engines (AEO), generative AI (GEO) and search experience (SXO), against the previous period.'
                 : pillar.sub}
             </CardDescription>
           </div>
@@ -399,7 +458,7 @@ export default function PerformanceTab({ view, onOpen }: { view: string; onOpen?
                 <StatusBadge kind={STATUS[p.overall.status].badge}>{STATUS[p.overall.status].label}</StatusBadge>
               </CardTitle>
             </CardHeader>
-            <CardContent className="grid gap-3 md:grid-cols-3">
+            <CardContent className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
               {p.overall.items.map((i: any) => (
                 <div key={i.pillar} className="flex flex-col justify-between gap-3 rounded-xl border bg-muted/20 p-4">
                   <div className="space-y-1">
@@ -438,7 +497,7 @@ export default function PerformanceTab({ view, onOpen }: { view: string; onOpen?
         </>
       )}
 
-      {p && view !== 'overall' && (
+      {p && view !== 'overall' && p[view] && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
@@ -451,11 +510,13 @@ export default function PerformanceTab({ view, onOpen }: { view: string; onOpen?
             {view === 'seo' && <SeoView p={p} split={split} />}
             {view === 'aeo' && <AeoView p={p} split={split} />}
             {view === 'geo' && <GeoView p={p} split={split} />}
+            {view === 'sxo' && <SxoView p={p} split={split} />}
           </CardContent>
         </Card>
       )}
 
       {p && <WhyItChanged key={`${view}-${days}`} view={view} days={days} />}
+      <ReadingGuide view={view} />
     </div>
   );
 }

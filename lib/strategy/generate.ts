@@ -13,6 +13,7 @@ import {
   STRATEGY_DAYS,
 } from './core';
 import { publicSite } from '../siteConnector';
+import { guideForPrompt } from '../channelGuide';
 
 // The strongest model available, at maximum effort, for strategy research. Override in Vercel.
 const STRATEGY_MODEL = () => process.env.STRATEGY_MODEL || process.env.ANTHROPIC_MODEL || 'claude-opus-5-5';
@@ -43,6 +44,8 @@ service searches, and the questions buyers ask. Build the month around the pilla
 mainly for Visibility, 30% for Traction and 30% for Conversion (buyer-intent topics that name a
 service, comparisons, costs, "how to choose", with a clear path to the service page). Organic leads
 and clients from Zoho CRM measure Conversion; use them when the data has them.
+
+${guideForPrompt()}
 
 RESEARCH LIKE IT MATTERS. Credits are not a constraint. Use web search extensively:
 - Who ranks in the top 10 for each candidate topic in the US and India, what their pages cover, how

@@ -123,7 +123,7 @@ async function gatherPerformance(days = 28) {
   };
 
   const range = { startDate: w.seriesStart, endDate: w.end };
-  const [daily, qRows, pageCur, pagePrev, gaOrganic, gaAi, posts] = await Promise.all([
+  const [daily, qRows, pageCur, pagePrev, gaOrganic, gaAi, posts, gaLanding, clarity] = await Promise.all([
     safe('searchConsole', () => querySearchAnalytics({ ...range, dimensions: ['date'], rowLimit: 25000 })),
     safe('searchConsoleQueries', () => querySearchAnalytics({ ...range, dimensions: ['date', 'query'], rowLimit: 25000 })),
     safe('pages', () => querySearchAnalytics({ ...w.current, dimensions: ['page'], rowLimit: 500 })),
@@ -132,7 +132,8 @@ async function gatherPerformance(days = 28) {
       ga4Report({
         dateRanges: [{ startDate: w.seriesStart, endDate: w.end }],
         dimensions: [{ name: 'date' }],
-        metrics: [{ name: 'sessions' }, { name: 'conversions' }],
+        // engagedSessions and userEngagementDuration feed the SXO view (engagement of search visits).
+        metrics: [{ name: 'sessions' }, { name: 'conversions' }, { name: 'engagedSessions' }, { name: 'userEngagementDuration' }],
         dimensionFilter: { filter: { fieldName: 'sessionDefaultChannelGroup', stringFilter: { value: 'Organic Search' } } },
         limit: 1000,
       })
@@ -147,11 +148,23 @@ async function gatherPerformance(days = 28) {
       })
     ),
     safe('website', sitePosts),
+    // SXO: search landing pages this period, with engagement and conversions.
+    safe('ga4Landing', () =>
+      ga4Report({
+        dateRanges: [{ startDate: w.current.startDate, endDate: w.current.endDate }],
+        dimensions: [{ name: 'landingPage' }],
+        metrics: [{ name: 'sessions' }, { name: 'engagedSessions' }, { name: 'userEngagementDuration' }, { name: 'conversions' }],
+        dimensionFilter: { filter: { fieldName: 'sessionDefaultChannelGroup', stringFilter: { value: 'Organic Search' } } },
+        orderBys: [{ metric: { metricName: 'sessions' }, desc: true }],
+        limit: 50,
+      })
+    ),
+    safe('clarity', clarityInsights),
   ]);
 
   const dayRows = (daily || []).map((r) => ({ date: r.keys[0], clicks: r.clicks, impressions: r.impressions, position: r.position }));
   const qs = (qRows || []).map((r) => ({ date: r.keys[0], query: r.keys[1], clicks: r.clicks, impressions: r.impressions, position: r.position }));
-  const organic = (gaOrganic || []).map((r) => ({ date: gaDate(r.dimensionValues[0].value), sessions: Number(r.metricValues[0].value), conversions: Number(r.metricValues[1].value) }));
+  const organic = (gaOrganic || []).map((r) => ({ date: gaDate(r.dimensionValues[0].value), sessions: Number(r.metricValues[0].value), conversions: Number(r.metricValues[1].value), engaged: Number(r.metricValues[2]?.value || 0), engagementSec: Number(r.metricValues[3]?.value || 0) }));
   const ai = (gaAi || []).map((r) => ({ date: gaDate(r.dimensionValues[0].value), source: r.dimensionValues[1].value, sessions: Number(r.metricValues[0].value), conversions: Number(r.metricValues[1].value) }));
 
   // ---------- SEO ----------
@@ -330,9 +343,90 @@ async function gatherPerformance(days = 28) {
   };
   geo.headline = `${aiNow} visits came from AI assistants (${geoChange === null ? 'no earlier period' : `${geoChange >= 0 ? '+' : ''}${geoChange}%`}). ${overview ? `Google AI Overviews cite us for ${overview.citingUs} of ${overview.withAiOverview} keywords that show one.` : ''}`.trim();
 
+
+  // ---------- SXO ----------
+  // Search experience: what happens after the click (GA4 engagement and conversions of search visits,
+  // low click-through pages from Search Console, Clarity frustration signals, mobile Core Web Vitals).
+  const engNow = sumRange(organic, w.current, (r) => r.engaged);
+  const engBefore = sumRange(organic, w.previous, (r) => r.engaged);
+  const secNow = sumRange(organic, w.current, (r) => r.engagementSec);
+  const secBefore = sumRange(organic, w.previous, (r) => r.engagementSec);
+  const rate = (a, b) => (b ? round((a / b) * 100) : null);
+  const engRateNow = rate(engNow, orgSessNow);
+  const engRateBefore = rate(engBefore, orgSessBefore);
+  const convRateNow = rate(orgConvNow, orgSessNow);
+  const convRateBefore = rate(orgConvBefore, orgSessBefore);
+  const timeNow = orgSessNow ? round(secNow / orgSessNow, 0) : null;
+  const timeBefore = orgSessBefore ? round(secBefore / orgSessBefore, 0) : null;
+  const landing = (gaLanding || []).map((r) => {
+    const sessions = Number(r.metricValues[0].value);
+    return { page: r.dimensionValues[0].value, sessions, engagementRate: sessions ? round((Number(r.metricValues[1].value) / sessions) * 100) : null, avgEngagementSec: sessions ? round(Number(r.metricValues[2].value) / sessions, 0) : null, conversions: Number(r.metricValues[3].value) };
+  });
+  // Pages read as problems only on a meaningful base (at least 20 search visits this period).
+  const lowEngagement = landing.filter((l) => l.sessions >= 20 && engRateNow !== null && l.engagementRate !== null && l.engagementRate < engRateNow * 0.75).sort((a, b) => b.sessions - a.sessions).slice(0, 10);
+  const noConversions = landing.filter((l) => l.sessions >= 20 && l.conversions === 0).sort((a, b) => b.sessions - a.sessions).slice(0, 10);
+  // Low click-through: on page 1 (position 10 or better), at least 200 impressions, and CTR under half
+  // the site's own CTR for this period.
+  const siteImpr = (pageCur || []).reduce((n, r) => n + r.impressions, 0);
+  const siteCtr = siteImpr ? (pageCur || []).reduce((n, r) => n + r.clicks, 0) / siteImpr : 0;
+  const lowCtr = (pageCur || [])
+    .filter((r) => r.impressions >= 200 && r.position <= 10 && siteCtr > 0 && r.ctr < siteCtr / 2)
+    .map((r) => ({ page: r.keys[0], impressions: r.impressions, clicks: r.clicks, ctr: round(r.ctr * 100, 2), position: round(r.position) }))
+    .sort((a, b) => b.impressions - a.impressions)
+    .slice(0, 10);
+  // Clarity: share of sessions with each frustration signal (last few days, as Clarity reports it).
+  const clarityRows = clarity
+    ? Object.entries(clarity)
+        .filter(([, m]: any) => m && m.sessionsWithMetricPercentage !== undefined)
+        .map(([name, m]: any) => ({ signal: CLARITY_LABEL[name] || name, sessionsPct: round(Number(m.sessionsWithMetricPercentage)), sessions: Math.round((Number(clarity.Traffic?.totalSessionCount || 0) * Number(m.sessionsWithMetricPercentage || 0)) / 100) }))
+    : null;
+  let speed: any = null;
+  try {
+    const snap = await prisma.seo_strategies.findFirst({ where: { data_snapshot: { not: null } }, orderBy: { id: 'desc' }, select: { created_at: true, data_snapshot: true } });
+    const ps = snap ? JSON.parse(snap.data_snapshot || '{}').pageSpeed : null;
+    if (ps) speed = { checkedAt: String(snap.created_at).slice(0, 10), url: ps.url, score: ps.scores?.performance ?? null, lab: ps.labMetrics || null, field: ps.fieldData || null };
+  } catch {
+    /* no strategy snapshot yet */
+  }
+  const engChange = engRateNow !== null && engRateBefore !== null ? round(engRateNow - engRateBefore) : null;
+  let sxoStatus = orgSessNow + orgSessBefore < 60 ? 'watch' : engChange === null ? 'unknown' : engChange >= 2 ? 'good' : engChange <= -5 ? 'bad' : 'watch';
+  if (sxoStatus === 'good' && (lowEngagement.length >= 5 || noConversions.length >= 8)) sxoStatus = 'watch';
+  const sxo: any = {
+    status: sxoStatus,
+    kpis: [
+      kpi('Engagement rate of search visits (%)', engRateNow ?? 0, engRateBefore ?? 0, { note: 'GA4: engaged sessions / sessions, Organic Search. Engaged = over 10 seconds, a key event, or 2+ pages' }),
+      kpi('Average engagement time per search visit (seconds)', timeNow ?? 0, timeBefore ?? 0, { note: 'GA4: time the page was in focus' }),
+      kpi('Conversion rate of search visits (%)', convRateNow ?? 0, convRateBefore ?? 0, { note: 'GA4: conversions / sessions, Organic Search' }),
+      kpi('Pages with search traffic but no conversions', noConversions.length, noConversions.length, { note: 'At least 20 search visits this period' }),
+      kpi('Page-1 results that searchers skip (low CTR)', lowCtr.length, lowCtr.length, { note: siteCtr ? `CTR under half the site's ${round(siteCtr * 100, 2)}%` : 'No Search Console page data' }),
+    ],
+    series: {
+      labels,
+      engagementRate: buckets.map((b) => {
+        const rows = organic.filter((r) => r.date >= b.start && r.date <= b.end);
+        const sess = rows.reduce((n, r) => n + r.sessions, 0);
+        return sess ? round((rows.reduce((n, r) => n + r.engaged, 0) / sess) * 100) : 0;
+      }),
+      conversionRate: buckets.map((b) => {
+        const rows = organic.filter((r) => r.date >= b.start && r.date <= b.end);
+        const sess = rows.reduce((n, r) => n + r.sessions, 0);
+        return sess ? round((rows.reduce((n, r) => n + r.conversions, 0) / sess) * 100, 2) : 0;
+      }),
+    },
+    landing: landing.slice(0, 15),
+    lowEngagement,
+    noConversions,
+    lowCtr,
+    clarity: clarityRows,
+    clarityTotal: clarity?.Traffic?.totalSessionCount ?? null,
+    speed,
+    notMeasurable: 'Clarity reports only the last few days and is cached for 6 hours (its API allows about 10 calls a day). Page speed comes from the latest strategy run.',
+  };
+  sxo.headline = `${engRateNow ?? '-'}% of search visits were engaged (${engChange === null ? 'no earlier period' : `${engChange >= 0 ? '+' : ''}${engChange} points`}); ${convRateNow ?? '-'}% converted. ${noConversions.length} page(s) get search traffic but no conversions.`;
+
   // ---------- Overall ----------
   const rank = { good: 2, watch: 1, bad: 0, unknown: 1 };
-  const statuses = [seo.status, aeo.status, geo.status];
+  const statuses = [seo.status, aeo.status, geo.status, sxo.status];
   const avg = statuses.reduce((s, x) => s + rank[x], 0) / statuses.length;
   const overallStatus = statuses.includes('bad') && avg < 1 ? 'bad' : avg >= 1.6 ? 'good' : 'watch';
   const overall = {
@@ -341,6 +435,7 @@ async function gatherPerformance(days = 28) {
       { pillar: 'SEO', status: seo.status, headline: seo.headline },
       { pillar: 'AEO', status: aeo.status, headline: aeo.headline },
       { pillar: 'GEO', status: geo.status, headline: geo.headline },
+      { pillar: 'SXO', status: sxo.status, headline: sxo.headline },
     ],
   };
 
@@ -352,9 +447,24 @@ async function gatherPerformance(days = 28) {
     seo,
     aeo,
     geo,
+    sxo,
     overall,
     errors,
   };
+}
+
+// Clarity's export API allows about 10 calls a day per project: its numbers are kept for 6 hours.
+const CLARITY_LABEL: Record<string, string> = { RageClickCount: 'Rage clicks', DeadClickCount: 'Dead clicks', ScriptErrorCount: 'JavaScript errors', ErrorClickCount: 'Error clicks', QuickbackClick: 'Quick backs', ExcessiveScroll: 'Excessive scrolling' };
+async function clarityInsights() {
+  const g = globalThis as any;
+  const hit = g.__clarityInsights;
+  if (hit && Date.now() - hit.at < 6 * 3600 * 1000) return hit.data;
+  const { getInsights } = await import('./clarity');
+  const raw: any = await getInsights({ numOfDays: 3 });
+  const byName: any = {};
+  for (const m of raw || []) byName[m.metricName] = m.information?.[0] || {};
+  g.__clarityInsights = { at: Date.now(), data: byName };
+  return byName;
 }
 
 const cache = new Map();

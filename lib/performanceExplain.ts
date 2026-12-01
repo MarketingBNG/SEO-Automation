@@ -9,18 +9,18 @@ import { callClaude } from './anthropic';
 import { cachedPerformance } from './performanceReport';
 import { aiMode } from './aiQueue';
 
-const VIEWS = ['overall', 'seo', 'aeo', 'geo'];
+const VIEWS = ['overall', 'seo', 'aeo', 'geo', 'sxo'];
 
 function slice(perf, view) {
-  const pick = (b) => b && { status: b.status, headline: b.headline, kpis: b.kpis, losers: b.losers, gainers: b.gainers, tracked: b.tracked, technical: b.technical, sources: b.sources, overview: b.overview, content: b.content, notMeasurable: b.notMeasurable };
+  const pick = (b) => b && { status: b.status, headline: b.headline, kpis: b.kpis, losers: b.losers, gainers: b.gainers, tracked: b.tracked, technical: b.technical, sources: b.sources, overview: b.overview, content: b.content, lowEngagement: b.lowEngagement, noConversions: b.noConversions, lowCtr: b.lowCtr, clarity: b.clarity, speed: b.speed, notMeasurable: b.notMeasurable };
   const base = { ranges: perf.ranges, dataNotes: perf.dataNotes, sourceErrors: perf.errors };
-  if (view === 'overall') return { ...base, overall: perf.overall, seo: pick(perf.seo), aeo: pick(perf.aeo), geo: pick(perf.geo) };
+  if (view === 'overall') return { ...base, overall: perf.overall, seo: pick(perf.seo), aeo: pick(perf.aeo), geo: pick(perf.geo), sxo: pick(perf.sxo) };
   return { ...base, [view]: pick(perf[view]) };
 }
 
 // Every source the report reads (the names gatherPerformance gives its errors). When all of them
 // failed there is nothing to explain, so no AI call is made.
-const SOURCES = ['searchConsole', 'searchConsoleQueries', 'pages', 'pagesBefore', 'ga4Organic', 'ga4Ai', 'website', 'seRanking'];
+const SOURCES = ['searchConsole', 'searchConsoleQueries', 'pages', 'pagesBefore', 'ga4Organic', 'ga4Ai', 'website', 'seRanking', 'ga4Landing', 'clarity'];
 export const noReportData = (perf) => SOURCES.every((k) => perf?.errors?.[k]);
 
 // fresh: the Rewrite button. signal: the page's request, so a closed page cancels a queued job.

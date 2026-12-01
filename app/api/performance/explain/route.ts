@@ -5,7 +5,7 @@ import { methodNotAllowed } from '../../_lib/http';
 export const runtime = 'nodejs';
 export const maxDuration = 300;
 
-// GET /api/performance/explain?view=overall|seo|aeo|geo&days=28[&fresh=1]: the "why it changed"
+// GET /api/performance/explain?view=overall|seo|aeo|geo|sxo&days=28[&fresh=1]: the "why it changed"
 // paragraph for the end of each report. Written once per period and saved.
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;

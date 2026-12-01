@@ -5,6 +5,7 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 affects most: writer, fact-check, ops, seo, publisher, social.
 
 ## 2026-12-01
+- (seo) New SXO report page (Reports > SXO): engagement and conversion rate of search visits (GA4), pages with search traffic but no conversions, low-engagement pages, page-1 results searchers skip (Search Console), Clarity frustration signals (cached 6 hours) and mobile Core Web Vitals; SXO is also in the Overall report, the Word report and the "why it changed" note. Every report page (Overall, SEO, AEO, GEO, SXO) has a "How to read this page" guide: what each number means, how to read it, what good looks like, what to do, the reading order, what moves it, how it enters the strategy and mistakes to avoid, with the whole standard as an Excel download. The monthly strategy reads the data by the same standard.
 - (writer) Faster blogs with the same quality: Claude Opus 5.5 calls (writing, fact check, topic brief, review, corrections) use fast mode, the same model writing up to about 2.5x faster at twice the token price (CLAUDE_FAST_MODE=off turns it off; if the API refuses fast mode the call continues at normal speed). Each full fact-check round now runs the two models at the same time on the same text instead of one after the other; the article still passes only when both find nothing wrong, and each model must give its own verdict on every figure sentence.
 
 ## 2026-11-30

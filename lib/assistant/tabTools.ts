@@ -1068,7 +1068,7 @@ tool({
   kind: 'write',
   needs: 'reports.view',
   description: 'The "why it changed" paragraph at the end of a report (view overall, seo, aeo or geo; days 7 to 90). Written once per period and saved; a new one (or fresh: true) uses AI credits.',
-  input_schema: obj({ view: { type: 'string', enum: ['overall', 'seo', 'aeo', 'geo'] }, days: { type: 'integer', minimum: 7, maximum: 90 }, fresh: { type: 'boolean' } }, ['view']),
+  input_schema: obj({ view: { type: 'string', enum: ['overall', 'seo', 'aeo', 'geo', 'sxo'] }, days: { type: 'integer', minimum: 7, maximum: 90 }, fresh: { type: 'boolean' } }, ['view']),
   summarize: (i) => `Explain the ${i.view} report (${i.days || 28} days)`,
   preview: async () => ({ warning: await costNote('Uses AI credits when it is not written yet for this period.') }),
   run: async (i, ctx) => {

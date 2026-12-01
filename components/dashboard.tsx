@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { signOut, useSession } from 'next-auth/react';
 import {
   Activity, BarChart3, Brain, BookOpen, Bot, BrainCircuit, CalendarClock, CalendarRange, FileSearch, FileText, Globe, GraduationCap, House, PanelsTopLeft, KeyRound, Lightbulb,
-  LogOut, MessageSquareQuote, RefreshCcw, RefreshCw, Search, Settings, Share2, ShieldCheck, Sparkles, Users,
+  LogOut, MessageSquareQuote, RefreshCcw, RefreshCw, Search, Settings, Share2, ShieldCheck, Sparkles, Users, MousePointerClick,
 } from 'lucide-react';
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
@@ -74,6 +74,7 @@ const TABS = [
   { key: 'seo', label: 'SEO', icon: Search, group: 'Reports', hint: 'Google rankings and clicks' },
   { key: 'aeo', label: 'AEO', icon: MessageSquareQuote, group: 'Reports', hint: 'Answer engines' },
   { key: 'geo', label: 'GEO', icon: Globe, group: 'Reports', hint: 'AI search visibility' },
+  { key: 'sxo', label: 'SXO', icon: MousePointerClick, group: 'Reports', hint: 'Search experience: what happens after the click' },
   { key: 'meetings', label: 'Meeting insights', icon: Users, group: 'Reports', hint: 'What clients said in meetings' },
 
   { key: 'associates', label: 'Team Training', icon: GraduationCap, group: 'Team', hint: 'Daily lesson, next-day test, levels' },
@@ -95,7 +96,7 @@ const GROUP_LABEL: Record<(typeof GROUPS)[number], string> = {
   Team: 'Team & training',
   Admin: 'Admin',
 };
-const PERFORMANCE_VIEWS: string[] = ['overall', 'seo', 'aeo', 'geo'];
+const PERFORMANCE_VIEWS: string[] = ['overall', 'seo', 'aeo', 'geo', 'sxo'];
 const isTab = (v: string | null): v is TabKey => !!v && TABS.some((t) => t.key === v);
 
 // Where the sidebar list was scrolled to. Kept outside the component, so it survives anything that
@@ -399,7 +400,7 @@ export default function Dashboard() {
               {k === 'audit' && <AuditTab />}
               {k === 'renewal' && <RenewalTab />}
               {k === 'strategy' && <StrategyTab active={shown === 'strategy'} />}
-              {PERFORMANCE_VIEWS.includes(k) && <PerformanceTab view={k as 'overall' | 'seo' | 'aeo' | 'geo'} onOpen={setTab} />}
+              {PERFORMANCE_VIEWS.includes(k) && <PerformanceTab view={k as 'overall' | 'seo' | 'aeo' | 'geo' | 'sxo'} onOpen={setTab} />}
               {k === 'training' && <TrainingTab />}
               {k === 'meetings' && <MeetingsTab />}
               {k === 'activity' && <ActivityTab />}
