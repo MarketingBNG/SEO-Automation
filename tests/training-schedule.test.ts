@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { isLessonDay, isTestDay, surpriseOn } from '../lib/trainingSchedule';
 
 // 2026-11-23 Mon, 24 Tue, 25 Wed, 26 Thu, 27 Fri, 28 Sat, 29 Sun.
-const s = { on: true, patternStart: '2026-11-23', surpriseStart: '2026-11-30' };
+const s = { on: true, patternStart: '2026-11-23', surpriseStart: '2026-11-30', grandStart: '' };
 
 test('weekly pattern: Mon/Tue/Thu/Fri lessons, Wed/Sat tests, Sun off', () => {
   assert.equal(isLessonDay('2026-11-23', s), true); // Mon
@@ -32,7 +32,7 @@ test('surprise tests begin on their start date', () => {
 });
 
 test('schedule off: a lesson and a test every day (old behaviour)', () => {
-  const off = { on: false, patternStart: '', surpriseStart: '' };
+  const off = { on: false, patternStart: '', surpriseStart: '', grandStart: '' };
   assert.equal(isLessonDay('2026-11-25', off), true);
   assert.equal(isTestDay('2026-11-25', off), true);
   assert.equal(surpriseOn('2026-11-25', off), true);

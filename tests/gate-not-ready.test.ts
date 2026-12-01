@@ -12,7 +12,7 @@ const { openReasonFor } = require('../lib/trainingGate') as typeof import('../li
 const { isLessonDay, isTestDay } = require('../lib/trainingSchedule') as typeof import('../lib/trainingSchedule');
 
 const trainee = { role: 'user', name: 'Krati' };
-const sched = { on: true, patternStart: '2026-11-23', surpriseStart: '2026-11-30' };
+const sched = { on: true, patternStart: '2026-11-23', surpriseStart: '2026-11-30', grandStart: '' };
 const scheduledDay = (day: string) => isLessonDay(day, sched) || isTestDay(day, sched);
 
 // --- openReasonFor: the new discriminator (fake generator state = the `generated` flag) ---

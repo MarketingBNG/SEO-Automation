@@ -184,7 +184,7 @@ test('the Know UIC catalogue is built only from our own site sources', async () 
 
 test('the team report CSV is safe to open in a spreadsheet', async () => {
   const { reportCsv } = await import('../lib/associateTrainingView');
-  const csv = reportCsv([{ email: 'a@x', name: '=HYPERLINK("x")', role: 'user', level: 2, active: true, tests: 3, average: 80, trend: 5, streak: 1, points: 40, gameStreak: 2, badge: 'Getting started', tracks: { technical: 80, uic: 70, marketing: null }, strengths: ['FBAR (90%)'], weak: ['PFIC (40%)'], surprise: [{ day: '2026-11-18', percent: 75, status: 'done' }], series: [{ day: '2026-11-18', percent: 75, kind: 'surprise', status: 'done' }], levels: [{ at: '2026-11-17 10:00:00', from: 1, to: 2, reason: 'x' }], last: null, dueAgain: 0 }]);
+  const csv = reportCsv([{ email: 'a@x', name: '=HYPERLINK("x")', role: 'user', level: 2, active: true, tests: 3, average: 80, trend: 5, streak: 1, points: 40, gameStreak: 2, badge: 'Getting started', tracks: { technical: 80, uic: 70, marketing: null }, strengths: ['FBAR (90%)'], weak: ['PFIC (40%)'], surprise: [{ day: '2026-11-18', percent: 75, status: 'done' }], series: [{ day: '2026-11-18', percent: 75, kind: 'surprise', status: 'done' }], levels: [{ at: '2026-11-17 10:00:00', from: 1, to: 2, reason: 'x' }], last: null, dueAgain: 0, skills: {}, verdict: null, testDays: [] }]);
   const [head, row] = csv.trim().split('\n');
   assert.match(head, /^Name,Email,Role,Level/);
   assert.match(row, /^"'=HYPERLINK\(""x""\)",a@x,user,2,yes,3,80,5/);

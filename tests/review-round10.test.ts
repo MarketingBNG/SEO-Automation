@@ -89,7 +89,7 @@ test('a publish without the website connection saves no author or cover and says
 const sourceKeys = ['GOOGLE_SERVICE_ACCOUNT_KEY_JSON', 'GOOGLE_SERVICE_ACCOUNT_KEY_PATH', 'SERANKING_API_KEY'].some((k) => process.env[k]);
 test('the report explanation makes no AI call when no source could be read', { skip: !db || sourceKeys, timeout: 120000 }, async () => {
   const { noReportData, explainPerformance } = await import('../lib/performanceExplain');
-  const all = ['searchConsole', 'searchConsoleQueries', 'pages', 'pagesBefore', 'ga4Organic', 'ga4Ai', 'website', 'seRanking'];
+  const all = ['searchConsole', 'searchConsoleQueries', 'pages', 'pagesBefore', 'ga4Organic', 'ga4Ai', 'website', 'seRanking', 'ga4Landing', 'clarity'];
   assert.equal(noReportData({ errors: Object.fromEntries(all.map((k) => [k, 'x'])) }), true);
   assert.equal(noReportData({ errors: Object.fromEntries(all.slice(1).map((k) => [k, 'x'])) }), false, 'one source read: there is something to explain');
   assert.equal(noReportData({ errors: {} }), false);
