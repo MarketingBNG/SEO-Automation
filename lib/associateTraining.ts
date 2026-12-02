@@ -270,6 +270,12 @@ export async function prepareDay(email: string, day: string, role?: string, ask 
     }
     const misses = await prisma.training_misses.findMany({ where: { email, cleared: false, due_day: { lte: day } }, orderBy: { due_day: 'asc' }, take: MAX_REPEATS_PER_TEST });
     const repeats: Question[] = misses.map((m) => ({ ...(JSON.parse(m.question) as Question), repeat: true }));
+    // At least one typed question in every daily test: when the lessons tested today came without one,
+    // take one from a recent lesson at the person's level (the last 30 days).
+    if (fresh.length && !fresh.some((q) => q.kind === 'written')) {
+      const back = await prisma.training_lessons.findMany({ where: { level: p.level, audience, day: { lt: day, gte: addDays(day, -30) } }, orderBy: { day: 'desc' }, take: 20 });
+      fresh.push(...seededPick(writtenOf(back), 1, `${email}|${day}|daily-w`));
+    }
     const seen = new Set(fresh.map((q) => q.id));
     const questions = capTest(fresh, repeats.filter((q) => !seen.has(q.id)));
     if (questions.length) {
@@ -304,6 +310,16 @@ export async function prepareDay(email: string, day: string, role?: string, ask 
   if (firstError) throw firstError;
 }
 
+// The typed (written-answer) questions of some lessons, as test questions (kind 'written'), with an id
+// prefix for the test kind. Every test has typed questions from now on (owner, 2 Dec 2026): they show
+// real understanding, and the AI-written check runs on them.
+function writtenOf(lessons: { questions: string; extras: string | null; track: string; topic: string | null; title: string }[], prefix = ''): Question[] {
+  return lessons.flatMap((l) => {
+    const list = (() => { try { return JSON.parse(l.extras || '{}').written || []; } catch { return []; } })() as Question[];
+    return list.filter((q) => q?.id && q.q).map((q) => ({ ...q, id: `${prefix}${q.id}`, kind: 'written' as const, options: [], answer: -1, track: q.track || (l.track as Track), topic: q.topic || l.topic || l.title }));
+  });
+}
+
 // The surprise test: questions from this week's lessons at the person's level and audience, plus up to
 // three older misses (not yet due again). Once a week; nothing when the week has no lessons yet.
 export async function prepareSurprise(email: string, day: string, level: number, audience: Audience) {
@@ -313,7 +329,9 @@ export async function prepareSurprise(email: string, day: string, level: number,
   const pool: Question[] = week.flatMap((l) => (JSON.parse(l.questions) as Question[]).map((q) => ({ ...q, id: `s-${q.id}`, track: q.track || (l.track as Track), topic: q.topic || l.topic || l.title })));
   if (!pool.length) return null;
   const older = await prisma.training_misses.findMany({ where: { email, cleared: false, due_day: { gt: day } }, orderBy: { due_day: 'asc' }, take: 3 });
-  const questions = [...seededPick(pool, SURPRISE_QUESTIONS, `${email}|${day}`), ...older.map((m) => ({ ...(JSON.parse(m.question) as Question), repeat: true }))];
+  let typed = seededPick(writtenOf(week, 's-'), 1, `${email}|${day}|w`);
+  if (!typed.length) typed = seededPick(writtenOf(await prisma.training_lessons.findMany({ where: { level, audience, day: { lt: day, gte: addDays(day, -30) } } }), 's-'), 1, `${email}|${day}|w`);
+  const questions = [...seededPick(pool, SURPRISE_QUESTIONS, `${email}|${day}`), ...typed, ...older.map((m) => ({ ...(JSON.parse(m.question) as Question), repeat: true }))];
   return prisma.training_tests.create({ data: { email, day, level, kind: 'surprise', questions: JSON.stringify(questions), total: questions.length, lesson_ids: `,${week.map((w) => w.id).join(',')},` } }).catch(() => null);
 }
 
@@ -326,7 +344,7 @@ export async function prepareGrand(email: string, day: string, level: number, au
   const past = await prisma.training_lessons.findMany({ where: { audience, level: { lte: level }, day: { lt: day, gte: addDays(day, -60) } } });
   const pool: Question[] = past.flatMap((l) => (JSON.parse(l.questions) as Question[]).map((q) => ({ ...q, id: `g-${q.id}`, track: q.track || (l.track as Track), topic: q.topic || l.topic || l.title })));
   if (!pool.length) return null;
-  const questions = seededPick(pool, GRAND_QUESTIONS, `${email}|${day}|grand`);
+  const questions = [...seededPick(pool, GRAND_QUESTIONS, `${email}|${day}|grand`), ...seededPick(writtenOf(past, 'g-'), 2, `${email}|${day}|grand-w`)];
   return prisma.training_tests.create({ data: { email, day, level, kind: 'grand', questions: JSON.stringify(questions), total: questions.length, lesson_ids: `,${past.map((w) => w.id).join(',')},` } }).catch(() => null);
 }
 

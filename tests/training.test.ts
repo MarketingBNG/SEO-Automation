@@ -184,7 +184,7 @@ test('the Know UIC catalogue is built only from our own site sources', async () 
 
 test('the team report CSV is safe to open in a spreadsheet', async () => {
   const { reportCsv } = await import('../lib/associateTrainingView');
-  const csv = reportCsv([{ email: 'a@x', name: '=HYPERLINK("x")', role: 'user', level: 2, active: true, tests: 3, average: 80, trend: 5, streak: 1, points: 40, gameStreak: 2, badge: 'Getting started', tracks: { technical: 80, uic: 70, marketing: null }, strengths: ['FBAR (90%)'], weak: ['PFIC (40%)'], surprise: [{ day: '2026-11-18', percent: 75, status: 'done' }], series: [{ day: '2026-11-18', percent: 75, kind: 'surprise', status: 'done' }], levels: [{ at: '2026-11-17 10:00:00', from: 1, to: 2, reason: 'x' }], last: null, dueAgain: 0, skills: {}, verdict: null, testDays: [] }]);
+  const csv = reportCsv([{ email: 'a@x', name: '=HYPERLINK("x")', role: 'user', level: 2, active: true, tests: 3, average: 80, trend: 5, streak: 1, points: 40, gameStreak: 2, badge: 'Getting started', tracks: { technical: 80, uic: 70, marketing: null }, strengths: ['FBAR (90%)'], weak: ['PFIC (40%)'], surprise: [{ day: '2026-11-18', percent: 75, status: 'done' }], series: [{ day: '2026-11-18', percent: 75, kind: 'surprise', status: 'done' }], levels: [{ at: '2026-11-17 10:00:00', from: 1, to: 2, reason: 'x' }], last: null, dueAgain: 0, skills: {}, verdict: null, testDays: [], aiWritten: { likely: 1, possible: 0, checked: 2 } }]);
   const [head, row] = csv.trim().split('\n');
   assert.match(head, /^Name,Email,Role,Level/);
   assert.match(row, /^"'=HYPERLINK\(""x""\)",a@x,user,2,yes,3,80,5/);
@@ -444,4 +444,34 @@ test('topic, track and skill scores count a typed answer by its AI grade (not al
   const half = topicStats([{ id: 1, status: 'done', questions: JSON.stringify(qs), answers: JSON.stringify({ m1: 0 }), written_grades: JSON.stringify({ w1: { score: 0.5 } }) }]);
   assert.equal(half.tracks.technical, 75);
   assert.equal(half.skills.apply, 50);
+});
+
+test('every test kind has typed questions: a surprise test and a grand test include them', { skip: !db }, async () => {
+  const prisma = (await import('../lib/prisma')).default as any;
+  const { prepareSurprise, prepareGrand } = await import('../lib/associateTraining');
+  const email = 'typed.tests@x.com';
+  await prisma.$executeRawUnsafe(`DELETE FROM training_tests WHERE email = '${email}'`);
+  await prisma.$executeRawUnsafe(`DELETE FROM training_lessons WHERE title LIKE 'TT %'`);
+  const mk = (day: string, n: number) => prisma.training_lessons.create({ data: { day, level: 7, title: `TT lesson ${n}`, audience: 'associate', track: 'technical', topic: `T${n}`, content_html: '<p>x</p>', questions: JSON.stringify([{ id: `tt-${n}-1`, q: 'q?', options: ['a', 'b'], answer: 0, explain: '' }]), extras: JSON.stringify({ written: [{ id: `tt-${n}-w1`, q: `Explain topic ${n}`, model: 'model answer', points: ['p'] }] }) } });
+  await mk('2026-12-07', 1); // Monday of the test week
+  await mk('2026-12-08', 2);
+  const s = await prepareSurprise(email, '2026-12-09', 7, 'associate');
+  const sq = JSON.parse(s.questions);
+  assert.ok(sq.some((q: any) => q.kind === 'written' && q.id.startsWith('s-tt-')), 'the surprise test has a typed question');
+  const g = await prepareGrand(email, '2026-12-29', 7, 'associate');
+  const gq = JSON.parse(g.questions);
+  assert.equal(gq.filter((q: any) => q.kind === 'written').length, 2, 'the grand test has two typed questions');
+});
+
+test('the team report counts AI-written typed answers (admin view only)', { skip: !db }, async () => {
+  const prisma = (await import('../lib/prisma')).default as any;
+  const { teamReport } = await import('../lib/associateTrainingView');
+  const email = 'ai.flag@x.com';
+  await prisma.$executeRawUnsafe(`DELETE FROM training_tests WHERE email = '${email}'`);
+  await prisma.team_members.upsert({ where: { email }, create: { email, name: 'AI Flag', role: 'user', blocked: false }, update: {} });
+  await prisma.training_profiles.upsert({ where: { email }, create: { email, name: 'AI Flag' }, update: {} });
+  const qs = [{ id: 'af-w1', q: 'a', options: [], answer: -1, explain: '', kind: 'written' }, { id: 'af-w2', q: 'b', options: [], answer: -1, explain: '', kind: 'written' }, { id: 'af-w3', q: 'c', options: [], answer: -1, explain: '', kind: 'written' }];
+  await prisma.training_tests.create({ data: { email, day: '2026-12-10', level: 1, questions: JSON.stringify(qs), answers: '{}', score: 1, total: 3, status: 'done', kind: 'daily', written_grades: JSON.stringify({ 'af-w1': { score: 1, ai: { level: 'likely', why: 'pasted in' } }, 'af-w2': { score: 0.5, ai: { level: 'possible', why: 'generic' } }, 'af-w3': { score: 0, ai: { level: 'unlikely', why: 'typed normally' } } }) } });
+  const row = (await teamReport(new Set([email]))).find((r) => r.email === email)!;
+  assert.deepEqual(row.aiWritten, { likely: 1, possible: 1, checked: 3 });
 });

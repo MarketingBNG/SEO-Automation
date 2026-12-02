@@ -1138,6 +1138,9 @@ function TeamReport({ data, person, setPerson, admin, openReview }: { data: any;
                         <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
                           <span className="rounded bg-muted px-1.5 py-0.5 capitalize text-muted-foreground">{r.role}</span>
                           <span className={`rounded px-1.5 py-0.5 font-medium ${status.cls}`}>{status.label}</span>
+                          {/* The AI-written check on typed answers (this report is for the admin and managers only). */}
+                          {r.aiWritten?.likely > 0 && <span className="rounded bg-red-500/15 px-1.5 py-0.5 font-medium text-red-700 dark:text-red-400" title="Typed answers that were pasted in, typed far too fast, or read as AI-generated. Open their tests to see each one.">AI-written: {r.aiWritten.likely} likely</span>}
+                          {r.aiWritten?.possible > 0 && <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-700 dark:text-amber-400" title="Typed answers that may be AI-written. Open their tests to see each one.">{r.aiWritten.possible} possibly AI-written</span>}
                         </div>
                       </div>
                       <div className="text-right">

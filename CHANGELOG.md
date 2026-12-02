@@ -5,6 +5,7 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 affects most: writer, fact-check, ops, seo, publisher, social.
 
 ## 2026-12-02
+- (ops) Training: every test now has typed (written) questions: daily tests always get at least one (taken from a recent lesson at the same level when today's lessons came without one), the weekly surprise test gets one and the monthly grand test two. The AI-written check on typed answers now shows in the admin and manager views only: an "AI-written: n likely" / "possibly" chip on each person's card in the Team training report, a column in the report CSV (likely / possible / checked), and in the In-person review sheet (totals on the summary row, each flagged answer with the reason on its lesson row). Employees never see it.
 - (ops) Team Training report redesigned: one clean card per person instead of a crowded table: name, role and a status (On track, Watch, Needs attention, Last test missed, Paused), the score large and coloured, level, trend with its line, the three tracks as small bars, tests, and "Strong in" / "Needs work" topic chips with their % (full name on hover). A Sort by menu replaces the clickable headings. Fixed: typed (written) answers counted as wrong in the topic, track and skill percentages; they now count by their AI grade, so those percentages are no longer too low.
 
 ## 2026-12-01

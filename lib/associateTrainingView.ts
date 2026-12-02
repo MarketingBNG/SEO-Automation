@@ -223,6 +223,8 @@ export type ReportRow = {
   last: { id: number; day: string; percent: number; status: string } | null;
   dueAgain: number;
   testDays: string[]; // this week's test dates for this person (admin/manager view only; never the employee)
+  // Typed answers the AI-written check marked (admin/manager view only; never the employee).
+  aiWritten: { likely: number; possible: number; checked: number };
 };
 
 // Per track and per topic: how many questions were answered right, from the stored tests.
@@ -291,6 +293,13 @@ export async function teamReport(only?: Set<string> | null): Promise<ReportRow[]
     const a5 = avg(pcts.slice(0, 5));
     const b5 = avg(pcts.slice(5, 10));
     const stats = topicStats(tests.slice(0, 30));
+    const aiWritten = { likely: 0, possible: 0, checked: 0 };
+    for (const t of tests) for (const g of Object.values(json(t.written_grades, {}) || {}) as any[]) {
+      if (!g?.ai) continue;
+      aiWritten.checked++;
+      if (g.ai.level === 'likely') aiWritten.likely++;
+      else if (g.ai.level === 'possible') aiWritten.possible++;
+    }
     const games = gamesBy.get(p.email) || [];
     const gs = gameStreak(games.map((x) => x.day), istDay());
     out.push({
@@ -317,6 +326,7 @@ export async function teamReport(only?: Set<string> | null): Promise<ReportRow[]
       last: tests[0] ? { id: tests[0].id, day: tests[0].day, percent: pct(tests[0]), status: tests[0].status } : null,
       dueAgain: missesBy.get(p.email) || 0,
       testDays: testDatesForWeek(p.email, istDay(), sched),
+      aiWritten,
     });
   }
   return out;
@@ -329,9 +339,9 @@ const csvCell = (v: unknown) => {
   return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
 export function reportCsv(rows: ReportRow[]): string {
-  const head = ['Name', 'Email', 'Role', 'Level', 'In training', 'Tests', 'Average last 5 (%)', 'Trend (points)', 'Test streak', 'Game points', 'Game streak', 'Badge', 'Technical (%)', 'Know UIC (%)', 'Marketing (%)', 'Strengths', 'Weak topics', 'Surprise tests', 'Level changes', 'Scores (oldest first)'];
+  const head = ['Name', 'Email', 'Role', 'Level', 'In training', 'Tests', 'Average last 5 (%)', 'Trend (points)', 'Test streak', 'Game points', 'Game streak', 'Badge', 'Technical (%)', 'Know UIC (%)', 'Marketing (%)', 'Strengths', 'Weak topics', 'AI-written typed answers (likely / possible / checked)', 'Surprise tests', 'Level changes', 'Scores (oldest first)'];
   const lines = rows.map((r) =>
-    [r.name || '', r.email, r.role, r.level, r.active ? 'yes' : 'paused', r.tests, r.average ?? '', r.trend ?? '', r.streak, r.points, r.gameStreak, r.badge || '', r.tracks.technical ?? '', r.tracks.uic ?? '', r.tracks.marketing ?? '', r.strengths.join('; '), r.weak.join('; '), r.surprise.map((s) => `${s.day} ${s.status === 'missed' ? 'missed' : `${s.percent}%`}`).join('; '), r.levels.map((l) => `${l.at.slice(0, 10)} ${l.from}->${l.to}`).join('; '), r.series.map((s) => `${s.day} ${s.percent}%`).join('; ')]
+    [r.name || '', r.email, r.role, r.level, r.active ? 'yes' : 'paused', r.tests, r.average ?? '', r.trend ?? '', r.streak, r.points, r.gameStreak, r.badge || '', r.tracks.technical ?? '', r.tracks.uic ?? '', r.tracks.marketing ?? '', r.strengths.join('; '), r.weak.join('; '), r.aiWritten ? `${r.aiWritten.likely} / ${r.aiWritten.possible} / ${r.aiWritten.checked}` : '', r.surprise.map((s) => `${s.day} ${s.status === 'missed' ? 'missed' : `${s.percent}%`}`).join('; '), r.levels.map((l) => `${l.at.slice(0, 10)} ${l.from}->${l.to}`).join('; '), r.series.map((s) => `${s.day} ${s.percent}%`).join('; ')]
       .map(csvCell)
       .join(','),
   );
@@ -383,7 +393,7 @@ export async function reviewSheetCsv(only?: Set<string> | null): Promise<string>
     for (const q of qs) if (q?.id) { qLesson.set(q.id, l.id); qById.set(q.id, q); }
   }
   // Per person and lesson: how many questions they answered, how many right, and what they got wrong.
-  type Res = { right: number; all: number; wrong: string[]; wrongIds: string[] };
+  type Res = { right: number; all: number; wrong: string[]; wrongIds: string[]; ai: string[] };
   const resBy = new Map<string, Map<number, Res>>();
   for (const t of tests) {
     const answers = json(t.answers, {}) || {};
@@ -391,18 +401,22 @@ export async function reviewSheetCsv(only?: Set<string> | null): Promise<string>
     const written = json(t.written, {}) || {};
     const m = resBy.get(t.email) || new Map<number, Res>();
     for (const q of testQuestions(t)) {
-      const lid = qLesson.get(q.id);
+      // Surprise and grand tests prefix the lesson's question id (s-, g-).
+      const baseId = qLesson.has(q.id) ? q.id : q.id.replace(/^[sg]-/, '');
+      const lid = qLesson.get(baseId);
       if (!lid) continue;
-      const r = m.get(lid) || { right: 0, all: 0, wrong: [], wrongIds: [] };
+      const r = m.get(lid) || { right: 0, all: 0, wrong: [], wrongIds: [], ai: [] };
+      const aiCheck = grades[q.id]?.ai;
+      if (q.kind === 'written' && aiCheck && aiCheck.level !== 'unlikely') r.ai.push(`${aiCheck.level === 'likely' ? 'LIKELY AI-written' : 'possibly AI-written'}: "${clip(q.q, 80)}"${aiCheck.why ? ` (${clip(aiCheck.why, 120)})` : ''}`);
       r.all++;
       if (q.kind === 'written') {
         const sc = Number(grades[q.id]?.score ?? 0);
         r.right += sc;
-        if (sc < 1) { r.wrong.push(`"${clip(q.q, 120)}": typed answer scored ${sc} of 1${written[q.id]?.text ? ` ("${clip(written[q.id].text, 120)}")` : ' (not answered)'}`); r.wrongIds.push(q.id); }
+        if (sc < 1) { r.wrong.push(`"${clip(q.q, 120)}": typed answer scored ${sc} of 1${written[q.id]?.text ? ` ("${clip(written[q.id].text, 120)}")` : ' (not answered)'}`); r.wrongIds.push(baseId); }
       } else {
         const picked = answers[q.id];
         if (picked !== undefined && picked !== null && Number(picked) === q.answer) r.right++;
-        else { r.wrong.push(`"${clip(q.q, 120)}": ${picked === undefined || picked === null ? 'not answered' : `chose "${clip(q.options?.[Number(picked)] || '', 80)}"`}; right: "${clip(q.options?.[q.answer] || '', 80)}"`); r.wrongIds.push(q.id); }
+        else { r.wrong.push(`"${clip(q.q, 120)}": ${picked === undefined || picked === null ? 'not answered' : `chose "${clip(q.options?.[Number(picked)] || '', 80)}"`}; right: "${clip(q.options?.[q.answer] || '', 80)}"`); r.wrongIds.push(baseId); }
       }
       m.set(lid, r);
     }
@@ -412,7 +426,7 @@ export async function reviewSheetCsv(only?: Set<string> | null): Promise<string>
   const capability = (avg: number | null) => (avg === null ? 'Not enough tests yet' : avg >= 80 ? 'Strong: can handle this work with light review' : avg >= 60 ? 'Developing: needs review on weak topics' : 'Needs support: go through the weak topics in person');
   const goodAnswer = (q: Question) => (q.kind === 'written' ? `${clip(q.model || '', 300)}${q.points?.length ? ` Key points: ${q.points.join('; ')}` : ''}` : `${clip(q.options?.[q.answer] || '', 150)}${q.explain ? `. Why: ${clip(q.explain, 220)}` : ''}`);
 
-  const head = ['Employee', 'Email', 'Row', 'Level', 'Capability', 'Average last 5 tests (%)', 'Trend (points)', 'Recall / Apply / Judge (%)', 'Strong topics', 'Weak topics', 'Lessons read', 'Lessons not read', 'AI verdict', 'Lesson date', 'Track', 'Topic', 'Lesson', 'Read', 'Questions answered on this lesson', 'Score on this lesson (%)', 'Result', 'Still weak after reading', 'Answers they got wrong', 'Questions to ask in person', 'What a good answer covers'];
+  const head = ['Employee', 'Email', 'Row', 'Level', 'Capability', 'Average last 5 tests (%)', 'Trend (points)', 'Recall / Apply / Judge (%)', 'Strong topics', 'Weak topics', 'Lessons read', 'Lessons not read', 'AI verdict', 'Lesson date', 'Track', 'Topic', 'Lesson', 'Read', 'Questions answered on this lesson', 'Score on this lesson (%)', 'Result', 'Still weak after reading', 'Answers they got wrong', 'AI-written check (typed answers)', 'Questions to ask in person', 'What a good answer covers'];
   const out: string[][] = [];
   for (const r of rows) {
     const read = readBy.get(r.email) || new Map<number, string>();
@@ -426,7 +440,9 @@ export async function reviewSheetCsv(only?: Set<string> | null): Promise<string>
       r.strengths.join('; '), r.weak.join('; '),
       `${myLessons.length - notRead.length} of ${myLessons.length}`, notRead.map((l: any) => `${l.day} ${l.title}`).join('; '),
       r.verdict?.text ? clip(`${r.verdict.text}${r.verdict.focus ? ` Focus: ${r.verdict.focus}` : ''}`, 500) : '',
-      '', '', '', '', '', '', '', '', '', '', '', '',
+      '', '', '', '', '', '', '', '', '', '',
+      r.aiWritten?.checked ? `${r.aiWritten.likely} likely, ${r.aiWritten.possible} possibly AI-written, of ${r.aiWritten.checked} typed answers checked` : 'No typed answers checked yet',
+      '', '',
     ]);
     for (const l of myLessons) {
       const res = resBy.get(r.email)?.get(l.id);
@@ -448,6 +464,7 @@ export async function reviewSheetCsv(only?: Set<string> | null): Promise<string>
         p === null ? '' : String(p), verdict,
         wasRead && verdict === 'Weak' ? 'Yes' : '',
         (res?.wrong || []).join(' | '),
+        (res?.ai || []).join(' | '),
         ask.map((q, i) => `${i + 1}) ${clip(q.q, 220)}`).join(' '),
         ask.map((q, i) => `${i + 1}) ${goodAnswer(q)}`).join(' '),
       ]);
