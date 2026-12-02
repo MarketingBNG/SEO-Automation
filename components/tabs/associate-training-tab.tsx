@@ -617,11 +617,14 @@ function DeviceSetup() {
   const [tok, setTok] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [release, setRelease] = useState<any>(null);
   useEffect(() => {
     let on = true;
     fetch('/api/worklog?people=1').then((r) => r.json()).then((j) => on && setPeople(j.people || [])).catch(() => on && setPeople([]));
+    fetch('/api/seb/device-release').then((r) => r.json()).then((j) => on && setRelease(j)).catch(() => on && setRelease({ version: null }));
     return () => { on = false; };
   }, []);
+  const exe = release?.files?.find((f: any) => /\.exe$/i.test(f.name));
   async function show(email: string) {
     setBusy(email);
     setErr(null);
@@ -645,6 +648,19 @@ function DeviceSetup() {
         <CardDescription>For each person, get their watcher token and the command to run on their laptop (steps in device/README.md). Keep each token private; it only reports that person&apos;s activity.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-2 text-sm">
+        {release && (
+          <div className="rounded-lg border bg-muted/40 p-2">
+            <div className="font-medium">Laptop setup file</div>
+            {release.version ? (
+              <div className="text-xs text-muted-foreground">
+                Published release {release.version}{release.published ? ` (${String(release.published).slice(0, 10)})` : ''}. Laptops already set up update themselves at their next training check (sign-in, 09:00 or 09:05 IST). A laptop set up before automatic updates existed needs this file run once; running it on any laptop also prints a health report and repairs what it can.
+                {exe && <> <a className="font-medium text-primary underline" href={`/api/seb/device-release?file=${encodeURIComponent(exe.name)}`}>Download {exe.name}</a> ({Math.round(exe.size / 1024)} KB, SHA-256 {String(exe.sha256).slice(0, 12)}...)</>}
+              </div>
+            ) : (
+              <div className="text-xs text-muted-foreground">No release is published yet. Build and publish one on the build PC (build-signed-release.ps1 -Publish), then deploy; see device/release/SIGN-AND-BUILD.md.</div>
+            )}
+          </div>
+        )}
         {err && <div className="text-red-600">{err}</div>}
         {people.length === 0 && <div className="text-muted-foreground">No people yet. Add them in Team &amp; Roles.</div>}
         {people.map((p) => (

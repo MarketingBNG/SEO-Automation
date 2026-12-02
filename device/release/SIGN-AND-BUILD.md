@@ -79,8 +79,48 @@ One installer for every laptop. It detects the Windows type by itself:
 3. Answer the prompts in the window: consent, work token, SEB recovery password, and the one-time enrollment code from the dashboard's `/seb-code` page.
 4. Restart once.
 
-## E2. Updating laptops that already have the setup
-Run the new `USAIndiaCFO-Training-Setup.exe` in the employee's Windows account, as in E. On a laptop that is already set up it does not ask for the token, code or recovery password again: it replaces the training launcher with this version's signed copy and re-registers the "UIC SEB Training" task (sign-in, 09:00 and 09:05 IST, 10-minute limit). The enrollment, the recovery password, the work token and the ActivityWatch bridge stay as they are, and no restart is needed. If only the training launcher or its task was missing, the same run repairs it. Send the new `SEQRITE-HASHES.txt` to the Seqrite admin before rolling out (D2), because the file hashes change with every release.
+## E2. Updating laptops that already have the setup (automatic from release 2026.12.2.1)
+
+**Release number.** `$releaseVersion` near the top of `USAIndiaCFO-Setup.ps1` and `$launcherVersion` in
+its embedded launcher must be the same, and must go up for every release (year.month.day.build, for
+example `2026.12.2.1`, then `2026.12.9.1`). Check mode and the build script refuse a mismatch.
+
+**Publish (build PC).** After pulling the new code:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\build-signed-release.ps1 -Thumbprint <THUMBPRINT> -Publish
+```
+
+This signs and builds as in B, then copies the signed scripts and the .exe into `published\` with
+`manifest.json` (release number, SHA-256 and size of each file). It refuses a release number that is not
+higher than the one already published. Then commit and push that folder to `main`
+(`git add device/release/published`) and let the dashboard deploy. The signed files can also be sent to
+Claude Code to commit. Nothing can be signed in the cloud: the certificate's private key stays on the
+build PC, and a laptop refuses any file it does not sign.
+
+**What each laptop then does by itself.** After every scheduled training check (sign-in, 09:00, 09:05
+IST), once the gate is handled (training is never delayed), the launcher asks
+`/api/seb/device-release` for the published release. If it is newer, it downloads the scripts to
+`%LOCALAPPDATA%\UIC\update\<release>\`, checks every file's SHA-256 against the manifest AND that it is
+validly signed by the pinned company certificate, and runs that setup with `-Mode Update` (no prompts).
+Update mode verifies the files and re-registers the task first, then replaces the launcher and bridge
+scripts and writes `VERSION.txt`. It never stops a running check or an open SEB, and the enrollment,
+recovery password, work token and ActivityWatch settings stay as they are. Every step is written to
+`SEB-STARTUP.log` ("update: ..."); if anything fails, the laptop keeps its current release and tries
+again at the next check.
+
+**Laptops set up before release 2026.12.2.1** have a launcher without the update check, so run the new
+`USAIndiaCFO-Training-Setup.exe` (Device setup on the dashboard has the download link) once in the
+employee's Windows account. It does not ask for the token, code or recovery password again: it updates
+the launcher, bridge script and task, starts the ActivityWatch bridge if it was stopped, and prints a
+health report (SEB, kiosk profile, enrollment, launcher, task and its last result, bridge, dashboard,
+today's training status, published release, the last lines of SEB-STARTUP.log). A half-finished setup
+is no longer a dead end: its tasks are removed and the full setup runs again, keeping any enrollment.
+`-Mode Check` prints the same health report without changing anything.
+
+**Seqrite.** File hashes change with every release. Allow the company certificate as a trusted
+publisher in Seqrite (D) rather than single file hashes, and send the new `SEQRITE-HASHES.txt` so the
+admin knows that `%LOCALAPPDATA%\UIC\update\` is where updates are checked before they are installed.
 
 ## F. Check that everything works (on the laptop)
 Run these in a normal PowerShell window:

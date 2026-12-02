@@ -23,8 +23,18 @@
   configures app-only collection, and registers the per-user dashboard bridge
   and training tasks. Training is checked at sign-in, 09:00 and 09:05 IST. Running
   Install again on a laptop that is already set up updates the training launcher
-  and its task in place, keeping the enrollment and all settings. Save open
-  work, restart once, then verify the task and a new "activity accepted" log
+  and its task in place, keeping the enrollment and all settings, and prints a
+  health report (what works, what was repaired, what still needs a person).
+
+  Versions and automatic updates: $releaseVersion below is this release. The
+  installed training launcher checks the dashboard (/api/seb/device-release)
+  after each scheduled run. When a newer release is published there, it
+  downloads it and installs it with -Mode Update (no prompts), but ONLY if
+  every file matches the SHA-256 the dashboard lists AND is signed by the
+  pinned company certificate. Releases are signed and published on the build
+  PC (build-signed-release.ps1 -Publish); see SIGN-AND-BUILD.md.
+
+  Save open work, restart once, then verify the task and a new "activity accepted" log
   entry at %LOCALAPPDATA%\UIC\training\ACTIVITYWATCH.log. Use only a
   disposable QA item to test SEB's Finished-to-desktop and recovery flows.
 
@@ -37,7 +47,7 @@
 #>
 [CmdletBinding()]
 param(
-  [ValidateSet('Check', 'Install', 'Remove')]
+  [ValidateSet('Check', 'Install', 'Update', 'Remove')]
   [string]$Mode = 'Check',
   [string]$InstallerPath,
   [string]$ActivityWatchInstallerPath
@@ -54,6 +64,9 @@ if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProces
   exit $LASTEXITCODE
 }
 $dashboard = 'https://seo.usaindiacfo.us'
+# This release. Bump it for every release you publish (year.month.day.build); the launcher below carries
+# the same number, and laptops update to a published release only when its number is higher.
+$releaseVersion = '2026.12.2.1'
 $bundleUrl = 'https://github.com/SafeExamBrowser/seb-win-refactoring/releases/download/v3.10.3/SEB_3.10.3.960_SetupBundle.exe'
 $bundleHash = '716B25F77ADA22BFFDD223E147C3F21042D130C006347E35BD9BE2C91E51730B'
 $testedSebVersion = '3.10.3.960'
@@ -102,6 +115,13 @@ if (-not $Dashboard) { Write-Error "Set -Dashboard (or UIC_DASHBOARD)."; exit 1 
 $Dashboard = $Dashboard.TrimEnd('/')
 $elapsed = [Diagnostics.Stopwatch]::StartNew()
 
+# This launcher's release (the setup's $releaseVersion). The update check compares it with the release
+# the dashboard publishes.
+$launcherVersion = '2026.12.2.1'
+# The company code-signing certificate. An update is installed only if every downloaded script is signed
+# by exactly this certificate and matches the SHA-256 the dashboard lists.
+$pinnedThumbprint = '1990F7044C7686F9B2769958976B6378C615F847'
+
 function Write-PilotLog([string]$event) {
   if ($PilotLog) {
     try {
@@ -111,7 +131,7 @@ function Write-PilotLog([string]$event) {
   }
 }
 
-Write-PilotLog 'launcher start'
+Write-PilotLog "launcher start (version $launcherVersion)"
 Add-Type -AssemblyName System.Security
 
 # The current Windows user's SID: the enrollment is bound to it, so the credential is useless to anyone
@@ -296,23 +316,70 @@ function Invoke-GateWithRetry($cred) {
   return $res
 }
 
+# Automatic update (scheduled runs only), AFTER the gate is handled so training is never delayed. Asks the
+# dashboard which release is published. When it is newer than this launcher, the release's scripts are
+# downloaded to %LOCALAPPDATA%\UIC\update\<version> and accepted ONLY if each one matches the SHA-256 the
+# dashboard lists AND is signed by the pinned company certificate; then that release's setup runs in
+# Update mode (no prompts; keeps the enrollment, recovery password, work token and ActivityWatch). Any
+# problem is logged and this version keeps working; the next scheduled run tries again.
+function Test-SignedByCompany([string]$path) {
+  $sig = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $path
+  return ($sig.Status -eq 'Valid' -and $sig.SignerCertificate -and $sig.SignerCertificate.Thumbprint -eq $pinnedThumbprint)
+}
+function Invoke-SelfUpdate {
+  if (-not $Automatic) { return }
+  $stage = $null
+  try {
+    $m = Invoke-RestMethod -Uri "$Dashboard/api/seb/device-release" -TimeoutSec 15
+    if (-not $m.version) { Write-PilotLog 'update: no release published'; return }
+    if ([version]([string]$m.version) -le [version]$launcherVersion) { Write-PilotLog "update: up to date ($launcherVersion)"; return }
+    $scripts = @($m.files | Where-Object { $_.name -like '*.ps1' })
+    if (@($scripts | Where-Object { $_.name -eq 'USAIndiaCFO-Setup.ps1' }).Count -ne 1) { throw 'the release has no setup script' }
+    $stage = Join-Path $env:LOCALAPPDATA ('UIC\update\' + $m.version)
+    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $stage | Out-Null
+    foreach ($f in $scripts) {
+      if ($f.name -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$' -or $f.name -match '\.\.') { throw 'the release lists an unsafe file name' }
+      $dest = Join-Path $stage $f.name
+      Invoke-WebRequest -Uri ("$Dashboard/api/seb/device-release?file=" + [Uri]::EscapeDataString($f.name)) -OutFile $dest -UseBasicParsing -TimeoutSec 60
+      if ((Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash -ne ([string]$f.sha256).ToUpperInvariant()) { throw "$($f.name) does not match the published SHA-256" }
+      if (-not (Test-SignedByCompany $dest)) { throw "$($f.name) is not signed by the company certificate" }
+    }
+    $setupFile = Join-Path $stage 'USAIndiaCFO-Setup.ps1'
+    if ([IO.File]::ReadAllText($setupFile) -notmatch ("(?m)^\`$releaseVersion = '" + [regex]::Escape([string]$m.version) + "'")) { throw 'the setup in the release carries a different version number' }
+    Write-PilotLog "update: installing $($m.version) (this is $launcherVersion)"
+    $shellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    & $shellExe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $setupFile -Mode Update 2>&1 | ForEach-Object { Write-PilotLog "update: $_" }
+    if ($LASTEXITCODE -ne 0) { throw "the setup update exited with code $LASTEXITCODE" }
+    Write-PilotLog "update: now on $($m.version); it is used from the next check"
+  } catch {
+    Write-PilotLog "update failed, this version keeps working: $($_.Exception.Message)"
+  } finally {
+    if ($stage -and (Test-Path -LiteralPath $stage)) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+  }
+}
+function Exit-Launcher([int]$code, [switch]$NoUpdate) {
+  if (-not $NoUpdate) { Invoke-SelfUpdate }
+  exit $code
+}
+
 # Act on the exchange result: launch SEB only when the gate says pending; otherwise leave the desktop.
 function Invoke-GateResult($res) {
   switch ($res.outcome) {
     'ok' {
       if ($res.status -eq 'pending' -and $res.launch -and $res.code) {
-        if (Open-Seb $res.code) { exit 0 } else { exit 1 }
+        if (Open-Seb $res.code) { Exit-Launcher 0 } else { Exit-Launcher 1 }
       }
       # before-window / no-training / done / not-ready / error: desktop stays available, no launch.
       Write-Host "No training to open now (status: $($res.status)). Desktop stays available."
-      exit 0
+      Exit-Launcher 0
     }
     'transient' {
       # Still failing after the retries: keep the enrollment, do not launch, and exit non-zero so Task
       # Scheduler's Last Run Result shows the failure. The next logon or daily trigger tries again.
       Write-PilotLog "gate failed after retries: $($res.message)"
       Write-Warning "Could not reach the dashboard ($($res.message)). Keeping enrollment; try again later."
-      exit 2
+      Exit-Launcher 2 -NoUpdate
     }
     'rejected' { return } # handled by the caller (clear + re-enroll)
   }
@@ -329,7 +396,7 @@ if ($cred) {
 if ($Automatic) {
   Write-PilotLog 'automatic launch requires enrollment'
   Write-Warning 'SEB enrollment is required. Run the launcher manually to link this Windows account.'
-  exit 2
+  Exit-Launcher 2
 }
 
 # First time (or re-enrol): get the one-time code from /seb-code in the regular browser and enter it.
@@ -523,6 +590,7 @@ $shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.e
 $sebExe = Join-Path $env:ProgramFiles 'SafeExamBrowser\Application\SafeExamBrowser.exe'
 $watcherLog = Join-Path $installDir 'ACTIVITYWATCH.log'
 $launcherLog = Join-Path $installDir 'SEB-STARTUP.log'
+$versionPath = Join-Path $installDir 'VERSION.txt'
 
 function New-TaskXml([string]$description, [string]$arguments, [bool]$daily) {
   $calendar = ''
@@ -778,6 +846,121 @@ function Ensure-Seb {
   }
 }
 
+# Read-only health report for this Windows user: what works, what does not, and what to do about it.
+# Shown by Check (before any change) and at the end of Install. Never prints the work token or the
+# enrollment; the token is only sent to the dashboard, as the activity bridge does.
+function Write-Health([string]$level, [string]$text) {
+  $color = switch ($level) { 'PASS' { 'Green' } 'FIXED' { 'Cyan' } 'INFO' { 'Gray' } 'WARN' { 'Yellow' } default { 'Red' } }
+  if ($level -in @('FAIL', 'WARN')) { $script:healthIssues++ }
+  Write-Host ("{0,-5} {1}" -f $level, $text) -ForegroundColor $color
+}
+function Get-InstalledRelease {
+  if (Test-Path -LiteralPath $versionPath -PathType Leaf) { return ([IO.File]::ReadAllText($versionPath)).Trim() }
+  if (Test-Path -LiteralPath $launcher -PathType Leaf) {
+    $hit = Select-String -LiteralPath $launcher -Pattern "^\`$launcherVersion = '([0-9.]+)'" | Select-Object -First 1
+    if ($hit) { return $hit.Matches[0].Groups[1].Value }
+  }
+  return $null
+}
+function Show-HealthReport {
+  $script:healthIssues = 0
+  Write-Host ''
+  Write-Host "Health report for $($identity.Name) (setup release $releaseVersion)" -ForegroundColor White
+  $installed = Get-InstalledRelease
+  if ($installed) { Write-Health 'INFO' "Installed release: $installed." }
+  elseif (Test-Path -LiteralPath $launcher) { Write-Health 'WARN' 'The installed launcher is older than automatic updates. Run this setup (Install) once; after that the laptop updates itself.' }
+
+  if (Test-Path -LiteralPath $sebExe -PathType Leaf) {
+    $v = (Get-Item -LiteralPath $sebExe).VersionInfo.FileVersion
+    if ($v -eq $testedSebVersion) { Write-Health 'PASS' "Safe Exam Browser $v is installed." } else { Write-Health 'FAIL' "Safe Exam Browser $v is installed; this setup was tested with $testedSebVersion." }
+  } else { Write-Health 'FAIL' 'Safe Exam Browser is not installed. Run Install.' }
+  if (Test-Path -LiteralPath $profile) { Write-Health 'PASS' 'Kiosk profile (with the recovery password) is present.' } else { Write-Health 'FAIL' 'The kiosk profile is missing. Run Install (it asks for the recovery password).' }
+  if (Test-Path -LiteralPath $credentialPath) { Write-Health 'PASS' 'SEB enrollment for this Windows user is present.' } else { Write-Health 'FAIL' 'SEB enrollment is missing. Run Install; it asks for a fresh code from /seb-code.' }
+  if (Test-Path -LiteralPath $launcher) {
+    $sig = Get-AuthenticodeSignature -LiteralPath $launcher
+    if ($sig.Status -eq 'Valid') { Write-Health 'PASS' 'Training launcher is present and signed by the company.' }
+    elseif ($sig.Status -eq 'NotSigned') { Write-Health 'INFO' 'Training launcher is present (unsigned development copy).' }
+    else { Write-Health 'WARN' "Training launcher signature is $($sig.Status). Run Install to replace it." }
+  } else { Write-Health 'FAIL' 'The training launcher file is missing (often removed by antivirus). Run Install to restore it, and check Seqrite detection history.' }
+
+  $task = Get-ScheduledTask -TaskName $sebTask -ErrorAction SilentlyContinue
+  if ($task) {
+    $times = @($task.Triggers | Where-Object { $_.StartBoundary } | ForEach-Object { ([DateTime]$_.StartBoundary).ToString('HH:mm') })
+    if ($times -contains '09:00' -and $times -contains '09:05') { Write-Health 'PASS' "Training task: at sign-in and daily at $($times -join ' and ') (laptop clock), limit $($task.Settings.ExecutionTimeLimit)." }
+    else { Write-Health 'WARN' "Training task triggers are $($times -join ', '). Run Install to update the task." }
+    $info = Get-ScheduledTaskInfo -TaskName $sebTask -ErrorAction SilentlyContinue
+    if ($info -and $info.LastRunTime -and $info.LastRunTime.Year -gt 2000) {
+      $meaning = switch ($info.LastTaskResult) {
+        0 { 'finished normally' }
+        1 { 'stopped on a setup problem (see SEB-STARTUP.log below)' }
+        2 { 'could not reach the dashboard (network); it retries at the next check' }
+        267009 { 'is running now' }
+        267011 { 'has not run yet' }
+        267014 { 'was stopped by its time limit' }
+        default { "ended with code $($info.LastTaskResult)" }
+      }
+      $level = if ($info.LastTaskResult -in @(0, 267009, 267011)) { 'PASS' } elseif ($info.LastTaskResult -eq 2) { 'WARN' } else { 'FAIL' }
+      Write-Health $level "Last training check $($info.LastRunTime.ToString('yyyy-MM-dd HH:mm')): $meaning."
+    } else { Write-Health 'INFO' 'The training task has not run yet (it runs at the next sign-in, 09:00 or 09:05).' }
+  } else { Write-Health 'FAIL' 'The training task is missing. Run Install.' }
+
+  if ($noActivityWatch) { Write-Health 'INFO' '32-bit Windows: no ActivityWatch, so no automatic timesheet for this laptop.' }
+  else {
+    $wt = Get-ScheduledTask -TaskName $watcherTask -ErrorAction SilentlyContinue
+    if (-not $wt) { Write-Health 'FAIL' 'The ActivityWatch bridge task is missing. Run Install.' }
+    elseif ($wt.State -eq 'Running') { Write-Health 'PASS' 'ActivityWatch bridge is running.' }
+    else { Write-Health 'WARN' "ActivityWatch bridge task is $($wt.State). Install starts it again." }
+    if (Get-Process -Name 'aw-qt' -ErrorAction SilentlyContinue) { Write-Health 'PASS' 'ActivityWatch is running.' } else { Write-Health 'WARN' 'ActivityWatch is not running. Start it from the Start menu (it starts by itself at sign-in).' }
+  }
+
+  $reachable = $false
+  try {
+    $v = Invoke-RestMethod -Uri "$dashboard/api/seb/version" -TimeoutSec 15
+    $reachable = $true
+    Write-Health 'PASS' "Dashboard reachable (build $($v.build))."
+  } catch { Write-Health 'FAIL' "The dashboard could not be reached: $($_.Exception.Message). Check the internet connection." }
+
+  if ($reachable -and (Test-Path -LiteralPath $tokenPath -PathType Leaf)) {
+    $workToken = $null
+    try {
+      Add-Type -AssemblyName System.Security
+      $workToken = [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($tokenPath), $null, 'CurrentUser'))
+      $gate = Invoke-RestMethod -Uri "$dashboard/api/worklog/gate" -Headers @{ 'x-work-token' = $workToken } -MaximumRedirection 0 -TimeoutSec 20
+      switch ($gate.status) {
+        'pending' { Write-Health 'PASS' 'Training today: due now. SEB opens at the next check (sign-in, 09:00 or 09:05 IST).' }
+        'done' { Write-Health 'PASS' "Training today: finished." }
+        'before-window' { Write-Health 'PASS' 'Training today: opens at 09:00 IST.' }
+        'no-training' { Write-Health 'PASS' 'Training today: none scheduled.' }
+        'not-ready' { Write-Health 'WARN' "Training today: the dashboard has no lessons ready for this person yet. This is fixed on the dashboard (lesson preparation), not on this laptop: tell the admin." }
+        'not-tracked' { Write-Health 'WARN' 'This person is not a tracked employee on the dashboard (check Device setup).' }
+        'invalid-token' { Write-Health 'FAIL' 'The dashboard does not recognise this laptop''s work token. Run -Mode Remove, then Install with the current token.' }
+        default { Write-Health 'WARN' "The dashboard could not check today's training (status: $($gate.status))." }
+      }
+    } catch {
+      $code = $null
+      try { $code = [int]$_.Exception.Response.StatusCode } catch { $code = $null }
+      if ($code -in @(401, 403)) { Write-Health 'FAIL' 'The dashboard rejected this laptop''s work token. Run -Mode Remove, then Install with the current token.' }
+      else { Write-Health 'WARN' "Today's training status could not be read: $($_.Exception.Message)" }
+    } finally { $workToken = $null }
+  }
+
+  if ($reachable) {
+    try {
+      $published = Invoke-RestMethod -Uri "$dashboard/api/seb/device-release" -TimeoutSec 15
+      if (-not $published.version) { Write-Health 'INFO' 'No release is published on the dashboard yet (automatic updates start once one is).' }
+      elseif ($installed -and ([version]([string]$published.version) -gt [version]$installed)) { Write-Health 'INFO' "Release $($published.version) is published; this laptop installs it at its next scheduled check." }
+      else { Write-Health 'PASS' "Up to date with the published release ($($published.version))." }
+    } catch { Write-Health 'INFO' 'The update channel did not answer (the dashboard may not have it yet).' }
+  }
+
+  if (Test-Path -LiteralPath $launcherLog -PathType Leaf) {
+    Write-Host 'Last lines of SEB-STARTUP.log:' -ForegroundColor Gray
+    Get-Content -LiteralPath $launcherLog -Tail 8 | ForEach-Object { Write-Host "      $_" -ForegroundColor Gray }
+  }
+  if ($script:healthIssues) { Write-Host "$($script:healthIssues) item(s) above need attention." -ForegroundColor Yellow }
+  else { Write-Host 'All checks passed.' -ForegroundColor Green }
+}
+
 $common = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned'
 $launcherArgs = "$common -File `"$launcher`" -Dashboard `"$dashboard`" -SebConfig `"$profile`" -Automatic -PilotLog `"$launcherLog`""
 $watcherArgs = "$common -File `"$watcher`""
@@ -787,6 +970,8 @@ $watcherXml = New-TaskXml 'USAIndiaCFO ActivityWatch dashboard bridge at sign-in
 if ($Mode -eq 'Check') {
   Assert-Script $launcherSource
   Assert-Script $watcherSource
+  if ($launcherSource -notmatch ("(?m)^\`$launcherVersion = '" + [regex]::Escape($releaseVersion) + "'")) { throw "The launcher's version does not match `$releaseVersion ($releaseVersion)." }
+  if ($launcherSource -notmatch ("(?m)^\`$pinnedThumbprint = '" + $companyCertThumbprint + "'")) { throw "The launcher's pinned certificate does not match `$companyCertThumbprint." }
   [xml]$parsedProfile = $profileSource
   [xml]$parsedSeb = $sebXml
   [xml]$parsedWatcher = $watcherXml
@@ -800,7 +985,7 @@ if ($Mode -eq 'Check') {
   $edition = Get-ItemPropertyValue 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name EditionID
   Write-Host "Windows edition: $edition"
   if ($noActivityWatch) { Write-Host '32-bit Windows: training + SEB + Check In only (no ActivityWatch, no automatic timesheet).' } else { Write-Host '64-bit Windows: full setup (training, SEB, Check In, ActivityWatch timesheet).' }
-  Write-Host 'PASS: Launcher and watcher syntax, quit profile, and per-user task definitions.'
+  Write-Host "PASS: Release $releaseVersion. Launcher and watcher syntax, version, pinned certificate, quit profile, and per-user task definitions."
   if ($InstallerPath) {
     Assert-VendorBundle $InstallerPath
     Write-Host 'PASS: Official SEB installer checksum and signature.'
@@ -812,7 +997,8 @@ if ($Mode -eq 'Check') {
   if (Test-Path -LiteralPath $sebExe -PathType Leaf) {
     Write-Host "Installed SEB: $((Get-Item -LiteralPath $sebExe).VersionInfo.FileVersion)"
   } else { Write-Host 'SEB is not installed yet.' }
-  Write-Host 'Check mode finished. No software, tasks or credentials were installed.'
+  if (Get-ScheduledTask -TaskName $sebTask -ErrorAction SilentlyContinue) { Show-HealthReport }
+  Write-Host 'Check mode finished. No software, tasks or credentials were installed or changed.'
   return
 }
 
@@ -836,53 +1022,105 @@ if ([Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0 -or $identity.Nam
   throw 'Open PowerShell in the intended employee Windows session, then run Install.'
 }
 
-# Update in place: an installed laptop gets this version's SEB launcher and training task (wait for the
-# network, retries, real errors in SEB-STARTUP.log, the 09:05 trigger, the 10-minute limit) without asking
-# for anything again. The enrollment, the kiosk profile (with its recovery password), the work token and
-# the ActivityWatch bridge are kept exactly as they are.
-function Update-Training {
+# A runtime script (the launcher or the ActivityWatch bridge) as this release ships it. A signed release
+# ships signed copies next to this file: they must be validly signed by the pinned company certificate
+# and carry the same text as the embedded source. Returns that signed copy's path, or $null for an
+# unsigned development copy (the embedded source is written instead), which an automatic update refuses.
+function Get-VerifiedScript([string]$target, [string]$source, [switch]$Unattended) {
+  $name = Split-Path -Leaf $target
+  $signedCopy = Join-Path $PSScriptRoot $name
+  if (!(Test-Path -LiteralPath $signedCopy -PathType Leaf)) {
+    if ($Unattended) { throw "$name is missing from the release. An automatic update installs signed releases only." }
+    return $null
+  }
+  $sig = Get-AuthenticodeSignature -LiteralPath $signedCopy
+  if ($sig.Status -ne 'Valid') { throw "$name signature is $($sig.Status). Install the company certificate first (trust-company-cert.ps1)." }
+  if ($sig.SignerCertificate.Thumbprint -ne $companyCertThumbprint) { throw "$name is signed by a different certificate than the company's." }
+  $body = ([IO.File]::ReadAllText($signedCopy) -split '\r?\n# SIG # Begin signature block')[0]
+  if (($body -replace '\r\n', "`n").TrimEnd() -ne ($source -replace '\r\n', "`n").TrimEnd()) {
+    throw "$name does not match this setup version. Rebuild with build-signed-release.ps1."
+  }
+  return $signedCopy
+}
+function Install-RuntimeScript([string]$target, [string]$source, [AllowNull()][string]$signedCopy) {
+  if ($signedCopy) { Copy-Item -LiteralPath $signedCopy -Destination $target -Force }
+  else { [IO.File]::WriteAllText($target, $source) }
+}
+
+# Update in place: an installed laptop gets this release's training launcher, ActivityWatch bridge script
+# and training task without asking for anything again. The enrollment, the kiosk profile (with its
+# recovery password), the work token and ActivityWatch's settings are kept exactly as they are. Every
+# file is verified first and the task is re-registered (with -Force, so a check in progress or an open SEB
+# is never stopped) before any file is replaced, so a failure leaves the laptop on its current release.
+# A running bridge picks up its new script at the next sign-in. -Unattended: the launcher's automatic
+# update (no prompts, signed releases only).
+function Update-Training([switch]$Unattended) {
   Assert-Script $launcherSource
-  $signedCopy = Join-Path $PSScriptRoot (Split-Path -Leaf $launcher)
-  if (Test-Path -LiteralPath $signedCopy -PathType Leaf) {
-    Ensure-CompanyTrust
-    $sig = Get-AuthenticodeSignature -LiteralPath $signedCopy
-    if ($sig.Status -ne 'Valid') { throw "$(Split-Path -Leaf $signedCopy) signature is $($sig.Status). Install the company certificate first (trust-company-cert.ps1)." }
-    $body = ([IO.File]::ReadAllText($signedCopy) -split '\r?\n# SIG # Begin signature block')[0]
-    if (($body -replace '\r\n', "`n").TrimEnd() -ne ($launcherSource -replace '\r\n', "`n").TrimEnd()) {
-      throw "$(Split-Path -Leaf $signedCopy) does not match this setup version. Rebuild with build-signed-release.ps1."
-    }
-    Copy-Item -LiteralPath $signedCopy -Destination $launcher -Force
-  } else {
-    [IO.File]::WriteAllText($launcher, $launcherSource)
-  }
-  if (Get-ScheduledTask -TaskName $sebTask -ErrorAction SilentlyContinue) {
-    Stop-ScheduledTask -TaskName $sebTask -ErrorAction SilentlyContinue
-    Unregister-ScheduledTask -TaskName $sebTask -Confirm:$false
-  }
-  [void](Register-ScheduledTask -TaskName $sebTask -Xml $sebXml)
+  Assert-Script $watcherSource
+  if (-not $Unattended) { Ensure-CompanyTrust }
+  $updateBridge = -not $noActivityWatch -and (Test-Path -LiteralPath $watcher)
+  $launcherCopy = Get-VerifiedScript $launcher $launcherSource -Unattended:$Unattended
+  $bridgeCopy = if ($updateBridge) { Get-VerifiedScript $watcher $watcherSource -Unattended:$Unattended } else { $null }
+  [void][IO.Directory]::CreateDirectory($installDir)
+  [void](Register-ScheduledTask -TaskName $sebTask -Xml $sebXml -Force)
+  Install-RuntimeScript $launcher $launcherSource $launcherCopy
+  if ($updateBridge) { Install-RuntimeScript $watcher $watcherSource $bridgeCopy }
+  [IO.File]::WriteAllText($versionPath, $releaseVersion)
   $task = Get-ScheduledTask -TaskName $sebTask
   $times = @($task.Triggers | Where-Object { $_.StartBoundary } | ForEach-Object { ([DateTime]$_.StartBoundary).ToString('HH:mm') })
-  Write-Host "PASS: Training launcher updated and its task re-registered (sign-in, daily $($times -join ' and ') IST, time limit $($task.Settings.ExecutionTimeLimit))."
+  Write-Host "PASS: Training launcher is release $releaseVersion and its task is registered (sign-in, daily $($times -join ' and '), time limit $($task.Settings.ExecutionTimeLimit))."
+}
+
+# The ActivityWatch bridge task should always be running for this user; start it if it is not.
+function Repair-Bridge {
+  if ($noActivityWatch) { return }
+  $t = Get-ScheduledTask -TaskName $watcherTask -ErrorAction SilentlyContinue
+  if ($t -and $t.State -ne 'Running') {
+    Start-ScheduledTask -TaskName $watcherTask
+    Write-Host 'FIXED: The ActivityWatch bridge was not running; it was started.' -ForegroundColor Cyan
+  }
 }
 
 $existing = @($taskNames | Where-Object { Get-ScheduledTask -TaskName $_ -ErrorAction SilentlyContinue })
 $hasEnrollment = (Test-Path -LiteralPath $credentialPath) -and (Test-Path -LiteralPath $profile)
 $watcherReady = $noActivityWatch -or ((Get-ScheduledTask -TaskName $watcherTask -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $tokenPath) -and (Test-Path -LiteralPath $watcher))
+# Automatic update, started by the installed launcher after a scheduled check: no prompts at all.
+if ($Mode -eq 'Update') {
+  if (-not ((Get-ScheduledTask -TaskName $sebTask -ErrorAction SilentlyContinue) -and $watcherReady -and $hasEnrollment)) {
+    Write-Host 'Update skipped: this laptop is not fully set up. Run the setup file (Install) once.'
+    exit 3
+  }
+  Update-Training -Unattended
+  Write-Host "Updated to release $releaseVersion."
+  exit 0
+}
 if ($existing.Count -eq $taskNames.Count -and $watcherReady -and $hasEnrollment -and (Test-Path -LiteralPath $launcher)) {
-  Write-Host 'Training and the activity watcher are already configured for this Windows user. Updating the training launcher and its task to this version.'
+  Write-Host "Training and the activity watcher are already configured for this Windows user. Updating them to release $releaseVersion and checking everything."
   Update-Training
-  Write-Host 'Done. The enrollment, recovery password, work token and ActivityWatch bridge were kept. No restart is needed.'
+  Repair-Bridge
+  Write-Host 'The enrollment, recovery password, work token and ActivityWatch settings were kept. No restart is needed.'
+  Show-HealthReport
   return
 }
 # Only the training part is missing or broken (the launcher file or its task), with the enrollment and
 # kiosk profile still present: repair it in place instead of asking for a full remove and reinstall.
 if ($existing.Count -and $watcherReady -and $hasEnrollment) {
-  Write-Host 'The training launcher or its task is missing. Repairing it in place.'
+  Write-Host 'FIXED: The training launcher or its task was missing; repairing it in place.' -ForegroundColor Cyan
   Update-Training
-  Write-Host 'Done. The enrollment, recovery password, work token and ActivityWatch bridge were kept.'
+  Repair-Bridge
+  Write-Host 'The enrollment, recovery password, work token and ActivityWatch settings were kept.'
+  Show-HealthReport
   return
 }
-if ($existing.Count) { throw 'A partial setup exists that cannot be repaired in place (the enrollment, the kiosk profile or the activity watcher is missing). Run this file with -Mode Remove, then rerun Install.' }
+# Anything else that is half set up (the enrollment, the kiosk profile, the work token or the bridge is
+# missing): remove the old tasks and run the full setup below again. An existing enrollment is kept.
+if ($existing.Count) {
+  Write-Host 'A partial setup was found (the enrollment, the kiosk profile, the work token or the activity bridge is missing). Its tasks are removed and the full setup runs again; an existing enrollment is kept.' -ForegroundColor Yellow
+  foreach ($name in $existing) {
+    Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $name -Confirm:$false
+  }
+}
 $legacyTask = Get-ScheduledTask -TaskName $legacyWatcherTask -ErrorAction SilentlyContinue
 if ($legacyTask -and $legacyTask.State -ne 'Disabled') {
   throw 'The legacy watcher task is still enabled. Review and disable it before installing ActivityWatch to prevent double reporting.'
@@ -952,20 +1190,9 @@ try {
   # Signed release: build-signed-release.ps1 ships Authenticode-signed copies of these two scripts next
   # to this file (same content as the sources above). Install those so Windows and Seqrite see the
   # company signature; otherwise (unsigned dev copy) write the embedded sources as before.
-  foreach ($pair in @(@($launcher, $launcherSource), @($watcher, $watcherSource))) {
-    $signedCopy = Join-Path $PSScriptRoot (Split-Path -Leaf $pair[0])
-    if (Test-Path -LiteralPath $signedCopy -PathType Leaf) {
-      $sig = Get-AuthenticodeSignature -LiteralPath $signedCopy
-      if ($sig.Status -ne 'Valid') { throw "$(Split-Path -Leaf $signedCopy) signature is $($sig.Status). Install the company certificate first (trust-company-cert.ps1)." }
-      $body = ([IO.File]::ReadAllText($signedCopy) -split '\r?\n# SIG # Begin signature block')[0]
-      if (($body -replace '\r\n', "`n").TrimEnd() -ne ($pair[1] -replace '\r\n', "`n").TrimEnd()) {
-        throw "$(Split-Path -Leaf $signedCopy) does not match this setup version. Rebuild with build-signed-release.ps1."
-      }
-      Copy-Item -LiteralPath $signedCopy -Destination $pair[0] -Force
-    } else {
-      [IO.File]::WriteAllText($pair[0], $pair[1])
-    }
-  }
+  Install-RuntimeScript $launcher $launcherSource (Get-VerifiedScript $launcher $launcherSource)
+  Install-RuntimeScript $watcher $watcherSource (Get-VerifiedScript $watcher $watcherSource)
+  [IO.File]::WriteAllText($versionPath, $releaseVersion)
   if (-not $noActivityWatch) {
     & $shell -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $watcher -Check
     if ($LASTEXITCODE -ne 0) { throw 'ActivityWatch app-only data check failed.' }
@@ -1012,4 +1239,5 @@ if ($noActivityWatch) {
   Write-Host 'Setup registered the watcher and training tasks for this employee.'
   Write-Host 'ActivityWatch bridge started. Training checks at the next sign-in and daily at 09:00 IST.'
 }
+Show-HealthReport
 Write-Host 'Save your work and restart once to verify this Windows account starts the expected components.'

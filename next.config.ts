@@ -12,6 +12,8 @@ const nextConfig: NextConfig = {
   // lib/playbook.ts reads the playbook from disk at runtime; ship it with every server function.
   outputFileTracingIncludes: {
     '/api/**/*': ['./skills/**/*', './assets/**/*'],
+    // The signed laptop release the training launcher updates from (lib/deviceRelease.ts).
+    '/api/seb/device-release': ['./device/release/published/**/*'],
   },
   // Security headers on every response: no framing (clickjacking on approve/publish buttons), no MIME
   // sniffing of uploaded files, HTTPS only, and a strict referrer. A full script CSP is left out on
