@@ -4,6 +4,9 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 `main`. Format: `- (part) what changed and what it means for the work`, where the part is the one it
 affects most: writer, fact-check, ops, seo, publisher, social.
 
+## 2026-12-02
+- (ops) Team Training report redesigned: one clean card per person instead of a crowded table: name, role and a status (On track, Watch, Needs attention, Last test missed, Paused), the score large and coloured, level, trend with its line, the three tracks as small bars, tests, and "Strong in" / "Needs work" topic chips with their % (full name on hover). A Sort by menu replaces the clickable headings. Fixed: typed (written) answers counted as wrong in the topic, track and skill percentages; they now count by their AI grade, so those percentages are no longer too low.
+
 ## 2026-12-01
 - (ops) Team Training: new "In-person review sheet" download (CSV, next to the CSV button; admin and managers, a manager sees their team). Per person: a summary row (capability, last-5 average, trend, recall/apply/judge, strong and weak topics, lessons read and not read, AI verdict) and one row per lesson they had: read or not (with the date), their score on that lesson's questions, Strong/OK/Weak, still weak after reading, the answers they got wrong, up to 3 questions to ask in person (wrong ones first, then harder ones) and what a good answer covers.
 - (seo) Monthly Strategy page: the title now reads "Monthly SEO, AEO, GEO and SXO Strategy", and the "SXO plan (search experience)" section is always shown and linked in the section bar; on a plan made before SXO it says to generate a new strategy for the SXO plan, targets and tags.

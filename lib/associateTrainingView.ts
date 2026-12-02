@@ -226,25 +226,28 @@ export type ReportRow = {
 };
 
 // Per track and per topic: how many questions were answered right, from the stored tests.
-export function topicStats(tests: { questions: string; answers: string | null; status: string; id: number }[]) {
+export function topicStats(tests: { questions: string; answers: string | null; status: string; id: number; written_grades?: string | null }[]) {
   const track: Record<string, { right: number; all: number }> = {};
   const topic: Record<string, { right: number; all: number }> = {};
   const skill: Record<string, { right: number; all: number }> = {};
   for (const t of tests) {
     if (t.status !== 'done') continue;
     const answers = json(t.answers, {});
+    const grades = json(t.written_grades, {}) || {};
     for (const q of testQuestions(t)) {
-      const right = answers[q.id] !== undefined && Number(answers[q.id]) === q.answer;
+      // A typed answer counts as its AI grade (0, 0.5 or 1); it has no option to compare, so before it
+      // always counted as wrong and lowered the topic, track and skill percentages.
+      const right = q.kind === 'written' ? Math.max(0, Math.min(1, Number(grades[q.id]?.score ?? 0))) : answers[q.id] !== undefined && Number(answers[q.id]) === q.answer ? 1 : 0;
       const tr = q.track || 'technical';
       (track[tr] ||= { right: 0, all: 0 }).all++;
-      if (right) track[tr].right++;
+      track[tr].right += right;
       if (q.skill) {
         (skill[q.skill] ||= { right: 0, all: 0 }).all++;
-        if (right) skill[q.skill].right++;
+        skill[q.skill].right += right;
       }
       if (q.topic) {
         (topic[q.topic] ||= { right: 0, all: 0 }).all++;
-        if (right) topic[q.topic].right++;
+        topic[q.topic].right += right;
       }
     }
   }

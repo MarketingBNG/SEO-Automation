@@ -431,3 +431,17 @@ test('the in-person review sheet: summary, lessons read and not read, weak after
   assert.match(itinRow, /Not read/);
   assert.match(itinRow, /,100,Strong,/);
 });
+
+test('topic, track and skill scores count a typed answer by its AI grade (not always wrong)', { skip: !db }, async () => {
+  const { topicStats } = await import('../lib/associateTrainingView');
+  const qs = [
+    { id: 'm1', q: 'a', options: ['x', 'y'], answer: 0, explain: '', track: 'technical', topic: 'FBAR', skill: 'recall' },
+    { id: 'w1', q: 'b', options: [], answer: -1, explain: '', kind: 'written', track: 'technical', topic: 'FBAR', skill: 'apply' },
+  ];
+  const s = topicStats([{ id: 1, status: 'done', questions: JSON.stringify(qs), answers: JSON.stringify({ m1: 0 }), written_grades: JSON.stringify({ w1: { score: 1 } }) }]);
+  assert.equal(s.tracks.technical, 100, 'both right');
+  assert.deepEqual(s.strengths, ['FBAR (100%)']);
+  const half = topicStats([{ id: 1, status: 'done', questions: JSON.stringify(qs), answers: JSON.stringify({ m1: 0 }), written_grades: JSON.stringify({ w1: { score: 0.5 } }) }]);
+  assert.equal(half.tracks.technical, 75);
+  assert.equal(half.skills.apply, 50);
+});

@@ -1058,18 +1058,12 @@ function TeamReport({ data, person, setPerson, admin, openReview }: { data: any;
     const v = (r: any) => (sort.key === 'name' ? (r.name || r.email).toLowerCase() : r[sort.key] ?? -1e9);
     return v(a) < v(b) ? -sort.dir : v(a) > v(b) ? sort.dir : 0;
   });
-  const th = (key: SortKey, label: string) => (
-    <th className="cursor-pointer select-none py-1 pr-2" onClick={() => setSort((s) => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : key === 'name' ? 1 : -1 }))}>
-      {label}
-      {sort.key === key ? (sort.dir === 1 ? ' ▲' : ' ▼') : ''}
-    </th>
-  );
   return (
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2"><GraduationCap className="size-5" /> Team training report</CardTitle>
         <CardDescription>
-          Everyone but the admin takes the training (managers at manager level). Click a heading to sort, a name to open their page. Levels move with recent scores: {data.thresholds.up}% average over the last {data.thresholds.window} tests moves up, under {data.thresholds.down}% moves down.
+          Everyone but the admin takes the training (managers at manager level). Use Sort by to order the list, click a name for their charts and AI verdict. Levels move with recent scores: {data.thresholds.up}% average over the last {data.thresholds.window} tests moves up, under {data.thresholds.down}% moves down.
           {data.lastRun?.at && ` Last daily run: ${new Date(data.lastRun.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST${data.lastRun.errors?.length ? `, ${data.lastRun.errors.length} error(s): ${data.lastRun.errors.join('; ')}` : ''}.`}
         </CardDescription>
         <CardAction className="flex gap-2">
@@ -1112,63 +1106,128 @@ function TeamReport({ data, person, setPerson, admin, openReview }: { data: any;
               <BarList items={rows.filter((r: any) => r.active).map((r: any) => ({ label: r.name || r.email, value: r.average }))} />
             </div>
             {(() => { const sel = rows.find((r: any) => r.email === person); return sel ? (<div><div className="mb-1 text-sm font-medium">{sel.name || sel.email}: progress</div><ProgressCard r={sel} /></div>) : <div className="text-xs text-muted-foreground">Click a name for their charts and AI verdict.</div>; })()}
-            <table className="w-full min-w-[48rem] text-sm">
-              <thead className="text-left text-xs text-muted-foreground">
-                <tr>
-                  {th('name', 'Person')}
-                  {th('level', 'Level')}
-                  {th('average', 'Score (last 5)')}
-                  {th('trend', 'Trend')}
-                  <th className="pr-2">Technical · Know UIC · Marketing</th>
-                  {th('tests', 'Tests')}
-                  <th>In training</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r: any) => (
-                  <tr key={r.email} className={`border-t align-top ${person === r.email ? 'bg-muted' : ''}`}>
-                    <td className="py-2 pr-2">
-                      <button className="text-left font-medium underline" onClick={() => setPerson(person === r.email ? '' : r.email)}>{r.name || r.email}</button>
-                      <div className="text-xs text-muted-foreground">{r.role}</div>
-                      {r.strengths.length > 0 && <div className="text-xs text-emerald-700 dark:text-emerald-400">Strong: {r.strengths.join(', ')}</div>}
-                      {r.weak.length > 0 && <div className="text-xs text-red-600">Weak: {r.weak.join(', ')}</div>}
-                      {r.verdict && <div className="text-xs">AI: improving {r.verdict.improving}</div>}
-                    </td>
-                    <td className="pr-2">
-                      {data.canManage ? (
-                        <select className="rounded border bg-background px-1" value={r.level} onChange={(e) => admin('level', { email: r.email, level: Number(e.target.value) })}>
-                          {Array.from({ length: 12 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n} · {LEVEL_BAND_NAMES[bandIndex(n)]}</option>)}
-                        </select>
-                      ) : (
-                        <span>{r.level} · {LEVEL_BAND_NAMES[bandIndex(r.level)]}</span>
-                      )}
-                      {r.levels.length > 0 && <div className="text-xs text-muted-foreground">recent: {r.levels.slice(-2).map((l: any) => `${l.from}→${l.to}`).join(', ')}</div>}
-                    </td>
-                    <td className="pr-2">
-                      <span className={`font-medium ${r.average === null ? '' : r.average >= data.thresholds.up ? 'text-emerald-600' : r.average < data.thresholds.down ? 'text-red-600' : ''}`}>{r.average === null ? '-' : `${r.average}%`}</span>
-                      {r.last && r.last.status === 'done' && (
-                        <button className="block text-xs underline" onClick={() => openReview(r.last.id)}>open last test ({r.last.percent}%)</button>
-                      )}
-                      {r.last && r.last.status === 'missed' && <div className="text-xs text-red-600">last test missed</div>}
-                    </td>
-                    <td className="pr-2">
-                      <div className={r.trend > 0 ? 'text-emerald-600' : r.trend < 0 ? 'text-red-600' : ''}>{r.trend === null ? '-' : `${r.trend > 0 ? '▲ +' : r.trend < 0 ? '▼ ' : ''}${r.trend}`}</div>
-                      <Sparkline series={r.series.map((x: any) => x.percent)} />
-                    </td>
-                    <td className="pr-2">{['technical', 'uic', 'marketing'].map((t) => (r.tracks[t] === null ? '-' : `${r.tracks[t]}%`)).join(' · ')}</td>
-                    <td className="pr-2">
-                      {r.tests}
-                      <div className="text-xs text-muted-foreground">streak {r.streak} · {r.points} pts{r.badge ? ` · ${r.badge}` : ''}</div>
-                    </td>
-                    <td>{data.canManage ? <input type="checkbox" checked={r.active} onChange={(e) => admin('active', { email: r.email, active: e.target.checked })} aria-label="In training" /> : r.active ? 'Yes' : 'Paused'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-sm font-medium">People ({rows.length})</div>
+              <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                Sort by
+                <select className="rounded border bg-background px-2 py-1 text-sm text-foreground" value={`${sort.key}:${sort.dir}`} onChange={(e) => { const [key, dir] = e.target.value.split(':'); setSort({ key: key as SortKey, dir: Number(dir) as 1 | -1 }); }}>
+                  <option value="name:1">Name (A to Z)</option>
+                  <option value="average:-1">Score (highest first)</option>
+                  <option value="average:1">Score (lowest first)</option>
+                  <option value="trend:-1">Trend (improving first)</option>
+                  <option value="level:-1">Level (highest first)</option>
+                  <option value="tests:-1">Tests taken</option>
+                </select>
+              </label>
+            </div>
+            <div className="space-y-3">
+              {rows.map((r: any) => {
+                const status = !r.active ? { label: 'Paused', cls: 'bg-muted text-muted-foreground' }
+                  : r.last?.status === 'missed' ? { label: 'Last test missed', cls: 'bg-red-500/15 text-red-700 dark:text-red-400' }
+                  : r.average === null ? { label: 'No tests yet', cls: 'bg-muted text-muted-foreground' }
+                  : r.average >= data.thresholds.up ? { label: 'On track', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400' }
+                  : r.average < data.thresholds.down || r.trend < 0 ? { label: 'Needs attention', cls: 'bg-red-500/15 text-red-700 dark:text-red-400' }
+                  : { label: 'Watch', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-400' };
+                const scoreCls = r.average === null ? 'text-muted-foreground' : r.average >= data.thresholds.up ? 'text-emerald-600' : r.average < data.thresholds.down ? 'text-red-600' : 'text-amber-600';
+                return (
+                  <div key={r.email} className={`rounded-xl border p-4 ${person === r.email ? 'border-primary bg-muted/40' : ''}`}>
+                    {/* Who, status and score */}
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <button className="text-left text-base font-semibold hover:underline" onClick={() => setPerson(person === r.email ? '' : r.email)} title="Open charts and AI verdict">{r.name || r.email}</button>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                          <span className="rounded bg-muted px-1.5 py-0.5 capitalize text-muted-foreground">{r.role}</span>
+                          <span className={`rounded px-1.5 py-0.5 font-medium ${status.cls}`}>{status.label}</span>
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className={`text-2xl font-bold leading-none ${scoreCls}`}>{r.average === null ? '-' : `${r.average}%`}</div>
+                        <div className="mt-1 text-xs text-muted-foreground">score, last 5 tests</div>
+                        {r.last && r.last.status === 'done' && <button className="text-xs underline" onClick={() => openReview(r.last.id)}>open last test ({r.last.percent}%)</button>}
+                      </div>
+                    </div>
+                    {/* The numbers */}
+                    <div className="mt-3 grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
+                      <div>
+                        <div className="text-xs text-muted-foreground">Level</div>
+                        {data.canManage ? (
+                          <select className="mt-0.5 rounded border bg-background px-1 py-0.5" value={r.level} onChange={(e) => admin('level', { email: r.email, level: Number(e.target.value) })}>
+                            {Array.from({ length: 12 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n} · {LEVEL_BAND_NAMES[bandIndex(n)]}</option>)}
+                          </select>
+                        ) : (
+                          <div className="font-medium">{r.level} · {LEVEL_BAND_NAMES[bandIndex(r.level)]}</div>
+                        )}
+                        {r.levels.length > 0 && <div className="text-xs text-muted-foreground">recent: {r.levels.slice(-2).map((l: any) => `${l.from} → ${l.to}`).join(', ')}</div>}
+                      </div>
+                      <div>
+                        <div className="text-xs text-muted-foreground">Trend</div>
+                        <div className={`font-medium ${r.trend > 0 ? 'text-emerald-600' : r.trend < 0 ? 'text-red-600' : ''}`}>{r.trend === null ? 'Not enough tests' : `${r.trend > 0 ? '▲ +' : r.trend < 0 ? '▼ ' : ''}${r.trend} points`}</div>
+                        <Sparkline series={r.series.map((x: any) => x.percent)} />
+                      </div>
+                      <div className="col-span-2 md:col-span-1">
+                        <div className="text-xs text-muted-foreground">By track</div>
+                        {([['technical', 'Technical'], ['uic', 'Know UIC'], ['marketing', 'Marketing']] as const).map(([k, label]) => (
+                          <TrackBar key={k} label={label} value={r.tracks[k]} />
+                        ))}
+                      </div>
+                      <div>
+                        <div className="text-xs text-muted-foreground">Tests</div>
+                        <div className="font-medium">{r.tests} taken</div>
+                        <div className="text-xs text-muted-foreground">streak {r.streak} · {r.points} game pts{r.badge ? ` · ${r.badge}` : ''}</div>
+                        <label className="mt-1 flex items-center gap-1.5 text-xs">
+                          {data.canManage ? <input type="checkbox" checked={r.active} onChange={(e) => admin('active', { email: r.email, active: e.target.checked })} /> : null}
+                          {data.canManage ? 'In training' : r.active ? 'In training' : 'Paused'}
+                        </label>
+                      </div>
+                    </div>
+                    {/* Topics */}
+                    {(r.strengths.length > 0 || r.weak.length > 0) && (
+                      <div className="mt-3 grid gap-3 border-t pt-3 md:grid-cols-2">
+                        <div>
+                          <div className="mb-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">Strong in</div>
+                          {r.strengths.length ? <div className="flex flex-wrap gap-1.5">{r.strengths.map((t: string) => <TopicChip key={t} text={t} good />)}</div> : <div className="text-xs text-muted-foreground">Not enough answers yet</div>}
+                        </div>
+                        <div>
+                          <div className="mb-1 text-xs font-medium text-red-700 dark:text-red-400">Needs work</div>
+                          {r.weak.length ? <div className="flex flex-wrap gap-1.5">{r.weak.map((t: string) => <TopicChip key={t} text={t} />)}</div> : <div className="text-xs text-muted-foreground">No weak topic</div>}
+                        </div>
+                      </div>
+                    )}
+                    {r.verdict && <div className="mt-2 text-xs text-muted-foreground">AI verdict: improving {r.verdict.improving}. Click the name for the full verdict.</div>}
+                  </div>
+                );
+              })}
+            </div>
           </>
         )}
       </CardContent>
     </Card>
+  );
+}
+
+// A topic from the report ("Long topic name (85%)") as a short chip with its %, the full name on hover.
+function TopicChip({ text, good = false }: { text: string; good?: boolean }) {
+  const m = /^(.*)\s\((\d+)%\)$/.exec(text);
+  const name = m ? m[1] : text;
+  const p = m ? m[2] : null;
+  const short = name.length > 48 ? `${name.slice(0, 47)}…` : name;
+  return (
+    <span title={name} className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs ${good ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-red-500/40 bg-red-500/10'}`}>
+      <span className="truncate">{short}</span>
+      {p !== null && <span className={`shrink-0 font-semibold ${good ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'}`}>{p}%</span>}
+    </span>
+  );
+}
+
+// One track's score as a small labelled bar.
+function TrackBar({ label, value }: { label: string; value: number | null }) {
+  const cls = value === null ? '' : value >= 80 ? 'bg-emerald-500' : value >= 60 ? 'bg-amber-500' : 'bg-red-500';
+  return (
+    <div className="mt-1 flex items-center gap-2 text-xs">
+      <span className="w-20 shrink-0 text-muted-foreground">{label}</span>
+      <div className="h-1.5 flex-1 rounded-full bg-muted">{value !== null && <div className={`h-1.5 rounded-full ${cls}`} style={{ width: `${Math.max(2, value)}%` }} />}</div>
+      <span className="w-9 shrink-0 text-right font-medium">{value === null ? '-' : `${value}%`}</span>
+    </div>
   );
 }
 
