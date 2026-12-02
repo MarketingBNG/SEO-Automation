@@ -44,6 +44,30 @@ test('every role can reach the training (no action needed); the calendar button 
   assert.match(fs.readFileSync(path.join(ROOT, 'components/dashboard.tsx'), 'utf8'), /\(locked && key === 'associates'\)/);
 });
 
+test('the gate: a test-only day reads done (not not-ready) once the test is submitted', { skip: !db, timeout: 60000 }, async () => {
+  const prisma: any = (await import('../lib/prisma')).default;
+  const { trainingGate, forgetGate } = await import('../lib/trainingGate');
+  const email = `testday-${stamp()}@test.local`;
+  const day = '2042-03-11';
+  try {
+    await prisma.team_members.create({ data: { email, name: 'Test Day', role: 'user' } });
+    await prisma.training_profiles.create({ data: { email, name: 'Test Day' } });
+    const t = await prisma.training_tests.create({ data: { email, day, level: 1, questions: '[]', total: 1, status: 'open', lesson_ids: '[]', created_at: '2042-03-11 03:30:00' } });
+    let g = await trainingGate(email, 'user', day);
+    assert.equal(g.locked, true, 'the open test locks');
+    await prisma.training_tests.update({ where: { id: t.id }, data: { status: 'done' } });
+    forgetGate(email);
+    g = await trainingGate(email, 'user', day);
+    assert.equal(g.locked, false);
+    assert.equal(g.openReason, 'done');
+    assert.equal(g.notice, null, 'no "not ready yet" notice after the test is done');
+  } finally {
+    await prisma.training_tests.deleteMany({ where: { email } });
+    await prisma.training_profiles.deleteMany({ where: { email } });
+    await prisma.team_members.deleteMany({ where: { email } });
+  }
+});
+
 test('the gate: version-1 rows never lock, late rows do not lock that day, blocked people are never locked', { skip: !db, timeout: 60000 }, async () => {
   const prisma: any = (await import('../lib/prisma')).default;
   const { trainingGate, forgetGate } = await import('../lib/trainingGate');

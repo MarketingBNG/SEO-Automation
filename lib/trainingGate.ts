@@ -83,7 +83,11 @@ async function computeGate(email: string, day: string): Promise<Gate> {
   const { getSchedule, isLessonDay, isTestDay } = await import('./trainingSchedule');
   const sched = await getSchedule();
   const scheduled = isLessonDay(day, sched) || isTestDay(day, sched);
-  const generated = all.length > 0 || tests.length > 0;
+  // Generated = today has a lesson or a test of any status. Counting only OPEN tests made a test-only
+  // day read "not generated" (not-ready, "Today's training is not ready yet") as soon as the test was
+  // submitted, instead of "done".
+  const testsToday = tests.length || (await prisma.training_tests.count({ where: { email, day } }));
+  const generated = all.length > 0 || testsToday > 0;
   // An unread lesson of today or an open test locks the laptop's SEB and the dashboard (owner, 30 Nov:
   // every training day locks until the lesson is read or the test submitted).
   const locked = unread.length > 0 || openTests.length > 0;
