@@ -1,0 +1,31 @@
+{
+    "version":  "2026.12.2.1",
+    "published":  "2026-12-02T07:59:07.1701956Z",
+    "files":  [
+                  {
+                      "name":  "USAIndiaCFO-Setup.ps1",
+                      "sha256":  "DC10C57669D70C1806C7FF45C3CF7595F81B0D940F2B99E03078938CC06FFF24",
+                      "size":  80032
+                  },
+                  {
+                      "name":  "UIC-Launch.ps1",
+                      "sha256":  "DCB0B1F7C5CEA5B0A35553647A20ABE36F11FF23A2BC018F7C3C2C19199B1B9C",
+                      "size":  29218
+                  },
+                  {
+                      "name":  "UIC-ActivityWatch-Bridge.ps1",
+                      "sha256":  "0D96ED25059D86D410A7D814513DDF8C9A273BB47F8E0937547070FE59C58B38",
+                      "size":  16518
+                  },
+                  {
+                      "name":  "trust-company-cert.ps1",
+                      "sha256":  "B9E792629F342814554B40DC290A74040C178552784C1C45E173FB22C6FA5202",
+                      "size":  13422
+                  },
+                  {
+                      "name":  "USAIndiaCFO-Training-Setup.exe",
+                      "sha256":  "E4F8121AADA15CCE7D7A6F1581CD3AA83A78E7822C5A83FB9643993802DB685E",
+                      "size":  2145864
+                  }
+              ]
+}
