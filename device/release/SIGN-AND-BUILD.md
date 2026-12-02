@@ -79,6 +79,9 @@ One installer for every laptop. It detects the Windows type by itself:
 3. Answer the prompts in the window: consent, work token, SEB recovery password, and the one-time enrollment code from the dashboard's `/seb-code` page.
 4. Restart once.
 
+## E2. Updating laptops that already have the setup
+Run the new `USAIndiaCFO-Training-Setup.exe` in the employee's Windows account, as in E. On a laptop that is already set up it does not ask for the token, code or recovery password again: it replaces the training launcher with this version's signed copy and re-registers the "UIC SEB Training" task (sign-in, 09:00 and 09:05 IST, 10-minute limit). The enrollment, the recovery password, the work token and the ActivityWatch bridge stay as they are, and no restart is needed. If only the training launcher or its task was missing, the same run repairs it. Send the new `SEQRITE-HASHES.txt` to the Seqrite admin before rolling out (D2), because the file hashes change with every release.
+
 ## F. Check that everything works (on the laptop)
 Run these in a normal PowerShell window:
 ```powershell

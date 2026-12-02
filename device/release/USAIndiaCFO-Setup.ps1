@@ -21,7 +21,9 @@
 
   The installer provisions verified official SEB and ActivityWatch releases,
   configures app-only collection, and registers the per-user dashboard bridge
-  and training tasks. Training is checked at sign-in and 09:00 IST. Save open
+  and training tasks. Training is checked at sign-in, 09:00 and 09:05 IST. Running
+  Install again on a laptop that is already set up updates the training launcher
+  and its task in place, keeping the enrollment and all settings. Save open
   work, restart once, then verify the task and a new "activity accepted" log
   entry at %LOCALAPPDATA%\UIC\training\ACTIVITYWATCH.log. Use only a
   disposable QA item to test SEB's Finished-to-desktop and recovery flows.
@@ -834,13 +836,53 @@ if ([Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0 -or $identity.Nam
   throw 'Open PowerShell in the intended employee Windows session, then run Install.'
 }
 
+# Update in place: an installed laptop gets this version's SEB launcher and training task (wait for the
+# network, retries, real errors in SEB-STARTUP.log, the 09:05 trigger, the 10-minute limit) without asking
+# for anything again. The enrollment, the kiosk profile (with its recovery password), the work token and
+# the ActivityWatch bridge are kept exactly as they are.
+function Update-Training {
+  Assert-Script $launcherSource
+  $signedCopy = Join-Path $PSScriptRoot (Split-Path -Leaf $launcher)
+  if (Test-Path -LiteralPath $signedCopy -PathType Leaf) {
+    Ensure-CompanyTrust
+    $sig = Get-AuthenticodeSignature -LiteralPath $signedCopy
+    if ($sig.Status -ne 'Valid') { throw "$(Split-Path -Leaf $signedCopy) signature is $($sig.Status). Install the company certificate first (trust-company-cert.ps1)." }
+    $body = ([IO.File]::ReadAllText($signedCopy) -split '\r?\n# SIG # Begin signature block')[0]
+    if (($body -replace '\r\n', "`n").TrimEnd() -ne ($launcherSource -replace '\r\n', "`n").TrimEnd()) {
+      throw "$(Split-Path -Leaf $signedCopy) does not match this setup version. Rebuild with build-signed-release.ps1."
+    }
+    Copy-Item -LiteralPath $signedCopy -Destination $launcher -Force
+  } else {
+    [IO.File]::WriteAllText($launcher, $launcherSource)
+  }
+  if (Get-ScheduledTask -TaskName $sebTask -ErrorAction SilentlyContinue) {
+    Stop-ScheduledTask -TaskName $sebTask -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $sebTask -Confirm:$false
+  }
+  [void](Register-ScheduledTask -TaskName $sebTask -Xml $sebXml)
+  $task = Get-ScheduledTask -TaskName $sebTask
+  $times = @($task.Triggers | Where-Object { $_.StartBoundary } | ForEach-Object { ([DateTime]$_.StartBoundary).ToString('HH:mm') })
+  Write-Host "PASS: Training launcher updated and its task re-registered (sign-in, daily $($times -join ' and ') IST, time limit $($task.Settings.ExecutionTimeLimit))."
+}
+
 $existing = @($taskNames | Where-Object { Get-ScheduledTask -TaskName $_ -ErrorAction SilentlyContinue })
-if ($existing.Count -eq $taskNames.Count -and ($noActivityWatch -or (Test-Path -LiteralPath $tokenPath)) -and (Test-Path -LiteralPath $profile) -and
-    (Test-Path -LiteralPath $credentialPath) -and (Test-Path -LiteralPath $launcher) -and ($noActivityWatch -or (Test-Path -LiteralPath $watcher))) {
-  Write-Host 'Training and the activity watcher are already configured for this Windows user.'
+$hasEnrollment = (Test-Path -LiteralPath $credentialPath) -and (Test-Path -LiteralPath $profile)
+$watcherReady = $noActivityWatch -or ((Get-ScheduledTask -TaskName $watcherTask -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $tokenPath) -and (Test-Path -LiteralPath $watcher))
+if ($existing.Count -eq $taskNames.Count -and $watcherReady -and $hasEnrollment -and (Test-Path -LiteralPath $launcher)) {
+  Write-Host 'Training and the activity watcher are already configured for this Windows user. Updating the training launcher and its task to this version.'
+  Update-Training
+  Write-Host 'Done. The enrollment, recovery password, work token and ActivityWatch bridge were kept. No restart is needed.'
   return
 }
-if ($existing.Count) { throw 'A partial setup exists. Run this file with -Mode Remove, then rerun Install.' }
+# Only the training part is missing or broken (the launcher file or its task), with the enrollment and
+# kiosk profile still present: repair it in place instead of asking for a full remove and reinstall.
+if ($existing.Count -and $watcherReady -and $hasEnrollment) {
+  Write-Host 'The training launcher or its task is missing. Repairing it in place.'
+  Update-Training
+  Write-Host 'Done. The enrollment, recovery password, work token and ActivityWatch bridge were kept.'
+  return
+}
+if ($existing.Count) { throw 'A partial setup exists that cannot be repaired in place (the enrollment, the kiosk profile or the activity watcher is missing). Run this file with -Mode Remove, then rerun Install.' }
 $legacyTask = Get-ScheduledTask -TaskName $legacyWatcherTask -ErrorAction SilentlyContinue
 if ($legacyTask -and $legacyTask.State -ne 'Disabled') {
   throw 'The legacy watcher task is still enabled. Review and disable it before installing ActivityWatch to prevent double reporting.'
