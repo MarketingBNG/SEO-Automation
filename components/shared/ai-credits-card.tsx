@@ -22,6 +22,11 @@ const FEATURE: Record<string, string> = {
   'team-training': 'Team training lessons',
   'training-grading': 'Team training test grading',
   banner: 'Blog banner art direction',
+  'strategy-refresh': 'Strategy refresh',
+  lessons: 'Lessons from feedback',
+  competitors: 'Competitor research',
+  outreach: 'Outreach',
+  'manual-guide': 'Manual guide',
   other: 'Other',
 };
 

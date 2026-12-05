@@ -4,6 +4,9 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 `main`. Format: `- (part) what changed and what it means for the work`, where the part is the one it
 affects most: writer, fact-check, ops, seo, publisher, social.
 
+## 2026-12-05
+- (ops) AI credits, "Where the credits went": strategy refresh, lessons, competitor research, outreach and the manual guide now show by name instead of their code.
+
 ## 2026-12-02
 - (ops) Training: fixed a finished test-only day showing as "not ready". The check counted only open tests, so once a person submitted the day's test (on a day with no lesson) the dashboard said "Today's training is not ready yet" and laptops reported "not-ready" instead of "done". It now counts any test of the day, so it reads "done". Nobody was locked out by it; the status and message were wrong.
 - (ops) Published laptop release 2026.12.2.1 (signed on the build PC with the company certificate): the dashboard now offers it at /api/seb/device-release, and Device setup shows it with a download link for USAIndiaCFO-Training-Setup.exe. Laptops already on this release stay as they are; laptops set up earlier need this setup file run once, after which later releases install themselves.
