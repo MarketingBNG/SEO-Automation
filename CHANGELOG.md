@@ -4,6 +4,9 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 `main`. Format: `- (part) what changed and what it means for the work`, where the part is the one it
 affects most: writer, fact-check, ops, seo, publisher, social.
 
+## 2026-12-05
+- (ops) AI credits, "Where the credits went": strategy refresh, lessons, competitor research, outreach and the manual guide now show by name instead of their code.
+
 ## 2026-11-26
 - (ops) Very busy moments (local load test up to 10,000 connections at once on one server): when the server is already behind (answers taking over 10 seconds), a page or list that is opened gets "The dashboard is very busy right now, try again in a few seconds" instead of joining a queue that grew until the server needed minutes and several GB of memory to recover, still working on requests nobody was waiting for. Actions (approve, save, publish), sign-in, scheduled jobs, the website API and the logo and pictures are never turned away. Settings: OVERLOAD_TARGET_MS, OVERLOAD_MIN_INFLIGHT, OVERLOAD_MAX_INFLIGHT, OVERLOAD_HOLD_MS; OVERLOAD_GUARD=off turns it off.
 - (ops) Home, Blog Calendar, Drafts & Review, the status light and AI credits are worked out once and the same answer is sent to everyone who opens them in the next 5 seconds; any change made in the dashboard (every save, approve, pause...) makes the next read fresh, so nobody sees their own action missing. Measured with 100 people at once on one server: Home 75 to 570 answers a second, Blog Calendar 68 to 490, Drafts & Review 86 to 540, the status light 170 to 870, AI credits 65 to 730.

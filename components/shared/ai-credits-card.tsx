@@ -20,6 +20,11 @@ const FEATURE: Record<string, string> = {
   audit: 'Blog audit and rewrite',
   training: 'Writing skill refresh',
   banner: 'Blog banner art direction',
+  'strategy-refresh': 'Strategy refresh',
+  lessons: 'Lessons from feedback',
+  competitors: 'Competitor research',
+  outreach: 'Outreach',
+  'manual-guide': 'Manual guide',
   other: 'Other',
 };
 
