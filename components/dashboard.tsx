@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { signOut, useSession } from 'next-auth/react';
 import {
   Activity, BarChart3, Brain, BookOpen, Bot, BrainCircuit, CalendarClock, CalendarRange, FileSearch, FileText, Globe, GraduationCap, House, PanelsTopLeft, KeyRound, Lightbulb,
-  LogOut, MessageSquareQuote, RefreshCcw, RefreshCw, Search, Settings, Share2, ShieldCheck, Sparkles, Users, MousePointerClick,
+  LogOut, MessageSquareQuote, RefreshCcw, RefreshCw, Search, Settings, Share2, ShieldCheck, Sparkles, Timer, Users, MousePointerClick,
 } from 'lucide-react';
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
@@ -22,6 +22,7 @@ import { PageJump } from '@/components/shared/page-jump';
 
 import dynamic from 'next/dynamic';
 import { useRole } from '@/hooks/use-role';
+import { useTimeTracker } from '@/hooks/use-time-tracker';
 import { defaultAccess } from '@/lib/permissions';
 import { TabBoundary } from '@/components/shared/tab-boundary';
 import { ConsentGate } from '@/components/consent-gate';
@@ -46,6 +47,7 @@ const MeetingsTab = dynamic(() => import('@/components/tabs/meetings-tab'), { lo
 const ActivityTab = dynamic(() => import('@/components/tabs/activity-tab'), { loading });
 const SettingsTab = dynamic(() => import('@/components/tabs/settings-tab'), { loading });
 const TeamTab = dynamic(() => import('@/components/tabs/team-tab'), { loading });
+const UsageTab = dynamic(() => import('@/components/tabs/usage-tab'), { loading });
 const GuideTab = dynamic(() => import('@/components/tabs/guide-tab'), { loading });
 const StrategyTab = dynamic(() => import('@/components/tabs/strategy-tab'), { loading });
 const MonthRunning = dynamic(() => import('@/components/tabs/strategy-tab').then((m) => m.MonthRunning), { loading });
@@ -83,6 +85,8 @@ const TABS = [
   { key: 'learning', label: 'Learning', icon: Brain, group: 'Team', hint: 'What the team changed in blogs, what the writer learned, what people ask for' },
 
   { key: 'settings', label: 'Settings', icon: Settings, group: 'Admin', hint: 'Connections, blog rules, SE Ranking, AI credits' },
+  // Opened from Settings (a button only the admin sees), not listed in the sidebar.
+  { key: 'usage', label: 'Time on dashboard', icon: Timer, group: 'Admin', hint: 'How long the people you choose use the dashboard (admin only, in Settings)' },
 ] as const;
 
 type TabKey = (typeof TABS)[number]['key'];
@@ -98,6 +102,8 @@ const GROUP_LABEL: Record<(typeof GROUPS)[number], string> = {
 };
 const PERFORMANCE_VIEWS: string[] = ['overall', 'seo', 'aeo', 'geo', 'sxo'];
 const isTab = (v: string | null): v is TabKey => !!v && TABS.some((t) => t.key === v);
+const ADMIN_ONLY = 'usage';
+const PAGE_LABELS: Record<string, string> = Object.fromEntries(TABS.map((t) => [t.key, t.label]));
 
 // Where the sidebar list was scrolled to. Kept outside the component, so it survives anything that
 // mounts the list again (the phone sidebar is a sheet that is made afresh every time it opens, and
@@ -235,7 +241,9 @@ export default function Dashboard() {
   // Before the session loads, the role's default pages (lib/permissions.ts, the one list).
   // While the training gate is on, Team Training opens even for a role whose page access leaves it
   // out: it is the only way to unlock the dashboard.
-  const visible = (key: string) => (locked && key === 'associates') || (who.loaded ? who.sees(key) : defaultAccess(who.role).pages.includes(key));
+  // Time on dashboard is for the admin only, whatever page access a role or person is given.
+  const visible = (key: string) =>
+    key === ADMIN_ONLY ? who.loaded && who.role === 'admin' : (locked && key === 'associates') || (who.loaded ? who.sees(key) : defaultAccess(who.role).pages.includes(key));
   // A page the role cannot see (for example from an old link) falls back to Home.
   const shown: TabKey = locked ? 'associates' : who.loaded && !visible(tab) ? 'home' : tab;
   const current = TABS.find((t) => t.key === shown)!;
@@ -244,6 +252,8 @@ export default function Dashboard() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setVisited((v) => (v.has(shown) ? v : new Set(v).add(shown)));
   }, [shown]);
+  // Active time on the dashboard, by page, for the admin's Time on dashboard page.
+  useTimeTracker(shown, !!session?.user?.email);
 
   return (
     <SidebarProvider>
@@ -265,7 +275,8 @@ export default function Dashboard() {
           </div>
           {GROUPS.map((g) => {
             const q = find.trim().toLowerCase();
-            const items = TABS.filter((t) => t.group === g && visible(t.key) && (!q || `${t.label} ${t.hint} ${GROUP_LABEL[g]}`.toLowerCase().includes(q)));
+            // Time on dashboard lives in Settings: listed here only when the admin searches for it.
+            const items = TABS.filter((t) => t.group === g && visible(t.key) && (t.key !== ADMIN_ONLY || !!q) && (!q || `${t.label} ${t.hint} ${GROUP_LABEL[g]}`.toLowerCase().includes(q)));
             if (!items.length) return null;
             return (
               <SidebarGroup key={g}>
@@ -275,7 +286,7 @@ export default function Dashboard() {
                     {items.map((t) => (
                       <SidebarMenuItem key={t.key}>
                         <PageButton
-                          isActive={shown === t.key}
+                          isActive={shown === t.key || (t.key === 'settings' && shown === ADMIN_ONLY)}
                           tooltip={`${t.label}: ${t.hint}`}
                           title={locked && t.key !== 'associates' ? "Finish today's training to open the dashboard" : t.hint}
                           aria-disabled={locked && t.key !== 'associates'}
@@ -375,7 +386,7 @@ export default function Dashboard() {
           )}
           {!locked && shown !== tab && (
             <div className="mb-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-              {TABS.find((t) => t.key === tab)?.label || 'That page'} is not open to your role, so Home is shown instead. Ask an admin if you need it.
+              {(tab !== ADMIN_ONLY && TABS.find((t) => t.key === tab)?.label) || 'That page'} is not open to your role, so Home is shown instead. Ask an admin if you need it.
             </div>
           )}
           {/* Kept mounted (just hidden) so a running conversation keeps streaming while you look at other tabs. */}
@@ -404,9 +415,10 @@ export default function Dashboard() {
               {k === 'training' && <TrainingTab />}
               {k === 'meetings' && <MeetingsTab />}
               {k === 'activity' && <ActivityTab />}
-              {k === 'settings' && <SettingsTab />}
+              {k === 'settings' && <SettingsTab onOpen={setTab} />}
               {k === 'team' && <TeamTab />}
-              {k === 'guide' && <GuideTab tabs={TABS} groups={GROUP_LABEL} onOpen={setTab} />}
+              {k === 'usage' && <UsageTab labels={PAGE_LABELS} onBack={() => setTab('settings')} />}
+              {k === 'guide' && <GuideTab tabs={TABS.filter((t) => t.key !== ADMIN_ONLY || visible(t.key))} groups={GROUP_LABEL} onOpen={setTab} />}
               </TabBoundary>
             </div>
           ))}

@@ -49,6 +49,7 @@ const GUIDES: { role: string; who: string; steps: string[] }[] = [
       'Settings: connections (website, Google, Bing, Zoho), blog rules, AI credits ("Test both keys").',
       'Team & Roles: give each person a role; change what a role can open and do; give one person extra access, always or for some hours.',
       'Activity Log: everything the dashboard did, with errors.',
+      'Time on dashboard (open it from Settings): choose who is tracked, then see how long each of them used the dashboard today, this week, this month or in any dates, by month, week, day and page.',
     ],
   },
   {
@@ -118,7 +119,8 @@ export default function GuideTab({ tabs, groups, onOpen }: { tabs: readonly Tab[
               <div className="font-semibold">{g.role}</div>
               <div className="mb-2 text-xs text-muted-foreground">{g.who}</div>
               <ol className="ml-5 list-decimal space-y-1 text-sm">
-                {g.steps.map((s) => (
+                {/* Time on dashboard is the admin's alone: nobody else is told about it here. */}
+                {g.steps.filter((s) => me.role === 'admin' || !s.startsWith('Time on dashboard')).map((s) => (
                   <li key={s}>{s}</li>
                 ))}
               </ol>

@@ -162,6 +162,10 @@ export function actionFor(method: string, path: string): Action | null {
   // Writing
   // Accepting the monitoring terms: anyone signed in, even a role without content.work.
   if (/^\/api\/consent/.test(p)) return null;
+  // The dashboard's time heartbeat (Time on dashboard): anyone signed in; see isPassiveWrite.
+  if (isPassiveWrite(m, p)) return null;
+  // Choosing who is tracked on the Time on dashboard page: the admin (checked again in the route).
+  if (/^\/api\/time-tracking\/people/.test(p)) return 'team.roles';
   // Worklog (own current task, activity report): the route does its own checks and scoping.
   if (/^\/api\/worklog/.test(p)) return null;
   // Zoho connect / status / callback (anyone signed in), and sync (admin-only, checked in the route).
@@ -207,6 +211,14 @@ export function actionFor(method: string, path: string): Action | null {
   if (/^\/api\/training\/admin/.test(p)) return 'team.view';
   if (/^\/api\/(settings|gsc|ga4|gbp|zoho|site\/test|fireflies|bing|surfer\/test|serphouse\/test|seranking\/test)/.test(p)) return 'settings.change';
   return 'content.work';
+}
+
+// Writes the browser makes by itself, not actions a person takes: the time tracker's heartbeat
+// (hooks/use-time-tracker.ts). proxy.ts still needs a signed-in team member for them, but does not
+// treat them as actions: a blocked person, or one whose training today is not finished, can still
+// look at the dashboard, and that time is counted too.
+export function isPassiveWrite(method: string, path: string): boolean {
+  return method.toUpperCase() === 'POST' && path.replace(/\/+$/, '') === '/api/time-tracking/beat';
 }
 
 // GET requests that spend on a paid lookup (SE Ranking, a fresh AI explanation). proxy.ts treats

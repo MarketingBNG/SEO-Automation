@@ -9,7 +9,7 @@ import { AiCreditsCard } from '@/components/shared/ai-credits-card';
 import { BlogRulesCard } from '@/components/shared/blog-rules-card';
 import {
   BarChart3, Building2, ExternalLink, Gauge, Globe, Loader2, MousePointerClick, PlugZap,
-  Search, Spline, Upload, Wand2,
+  Search, Spline, Timer, Upload, Wand2,
 } from 'lucide-react';
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -100,7 +100,7 @@ function ConnCard({
   );
 }
 
-export default function SettingsTab() {
+export default function SettingsTab({ onOpen }: { onOpen?: (tab: string) => void }) {
   const canChange = useRole().can('settings.change');
   const isAdmin = useRole().role === 'admin';
   const myRole = useRole().role;
@@ -524,6 +524,25 @@ export default function SettingsTab() {
       {/* Enrollment is for admins and managers; it is OUTSIDE the settings fieldset so a manager (who
           cannot change settings) can still use it. The server enforces the real authority. */}
       {(myRole === 'admin' || myRole === 'manager') && <EnrollmentSection />}
+      {/* Time on dashboard: the admin's alone, so nobody else given Settings sees this button. */}
+      {isAdmin && onOpen && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Timer className="size-4" /> Time on dashboard
+            </CardTitle>
+            <CardDescription>
+              How long the people you choose use the dashboard: today, this week, this month or any dates, by page. Choose who is tracked there. Only
+              you can see it.
+            </CardDescription>
+            <CardAction>
+              <Button size="sm" onClick={() => onOpen('usage')}>
+                Open Time on dashboard
+              </Button>
+            </CardAction>
+          </CardHeader>
+        </Card>
+      )}
     {/* Only the admin changes settings; everyone else sees them read-only (the server enforces it too). */}
     <fieldset disabled={!canChange} className="grid gap-10">
       {!canChange && (
