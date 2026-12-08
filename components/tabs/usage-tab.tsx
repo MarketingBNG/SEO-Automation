@@ -409,7 +409,7 @@ export default function UsageTab({ labels = {}, onBack }: { labels?: Record<stri
                 ))}
                 {!!people.length && (
                   <TableRow className="font-semibold">
-                    <TableCell>Everyone</TableCell>
+                    <TableCell>Total</TableCell>
                     <TableCell className="text-right tabular-nums">{fmtDuration(sum('today_ms'))}</TableCell>
                     <TableCell className="text-right tabular-nums">{fmtDuration(sum('week_ms'))}</TableCell>
                     <TableCell className="text-right tabular-nums">{fmtDuration(sum('month_ms'))}</TableCell>
