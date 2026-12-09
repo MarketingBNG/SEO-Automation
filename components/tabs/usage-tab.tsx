@@ -311,7 +311,8 @@ export default function UsageTab({ labels = {} }: { labels?: Record<string, stri
   const rangeLabel = report ? (report.from === report.to ? dayText(report.from) : `${dayText(report.from)} to ${dayText(report.to)}`) : 'Chosen dates';
 
   return (
-    <div className="space-y-4">
+    // A box of fixed height: the report scrolls inside it (mouse wheel over it), so the page below stays in reach.
+    <div className="max-h-[75vh] space-y-4 overflow-y-auto overscroll-contain rounded-xl border bg-muted/20 p-3">
       <Card>
         <CardHeader>
           <CardTitle>Time on dashboard</CardTitle>

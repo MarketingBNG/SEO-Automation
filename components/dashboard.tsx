@@ -410,13 +410,13 @@ export default function Dashboard() {
               {k === 'meetings' && <MeetingsTab />}
               {k === 'activity' && (
                 <>
-                  <ActivityTab />
-                  {/* Time on dashboard: at the bottom of the Activity Log, for the admin only (others who see the log do not). */}
+                  {/* Time on dashboard: above the Activity Log, for the admin only (others who see the log do not). */}
                   {who.loaded && who.role === 'admin' && (
-                    <div className="mt-6">
+                    <div className="mb-6">
                       <UsageTab labels={PAGE_LABELS} />
                     </div>
                   )}
+                  <ActivityTab />
                 </>
               )}
               {k === 'settings' && <SettingsTab />}
