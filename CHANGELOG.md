@@ -4,6 +4,9 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 `main`. Format: `- (part) what changed and what it means for the work`, where the part is the one it
 affects most: writer, fact-check, ops, seo, publisher, social.
 
+## 2026-12-09
+- (ops) Time on dashboard moved: it is now a section at the bottom of the Activity Log, shown only to the admin (others who can open the Activity Log do not see it). The Settings button for it is gone. Nothing else changes: same report, same Who is tracked list, same data.
+
 ## 2026-12-08
 - (ops) Time on dashboard: the sum row under the people is now called "Total" instead of "Everyone".
 - (ops) New admin-only page, Time on dashboard, opened from a button in Settings that only the admin sees (it is not in the sidebar): how long the people the admin chooses use the dashboard. Time spent (tab on screen and in front, with a click, scroll or mouse move in the last 3 minutes), open time, and time the dashboard was left open while the person was in another tab or app, for today, this week, this month and any dates, with each person's months, weeks, days, pages, visits and a day timeline. Two open tabs are not counted twice; the keyboard is not recorded. Only people on the Who is tracked list are tracked (Krati Sharma first); the admin adds an enrolled employee by typing their email and can stop tracking anyone, and the admin is never tracked. Nobody else sees the page or any mention of it. Adds five new tables (user_time_*); no existing table changes.

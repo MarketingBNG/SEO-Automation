@@ -49,7 +49,7 @@ const GUIDES: { role: string; who: string; steps: string[] }[] = [
       'Settings: connections (website, Google, Bing, Zoho), blog rules, AI credits ("Test both keys").',
       'Team & Roles: give each person a role; change what a role can open and do; give one person extra access, always or for some hours.',
       'Activity Log: everything the dashboard did, with errors.',
-      'Time on dashboard (open it from Settings): choose who is tracked, then see how long each of them used the dashboard today, this week, this month or in any dates, by month, week, day and page.',
+      'Time on dashboard (at the bottom of Activity Log, only you see it): choose who is tracked, then see how long each of them used the dashboard today, this week, this month or in any dates, by month, week, day and page.',
     ],
   },
   {

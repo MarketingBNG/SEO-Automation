@@ -1,12 +1,12 @@
 'use client';
 
-// Time on dashboard (admin only): how long each tracked person used the dashboard today, this week,
+// Time on dashboard (admin only, at the bottom of the Activity Log): how long each tracked person used the dashboard today, this week,
 // this month and in the chosen dates; how long it was open but not in use; clicks, scrolls, pages
 // opened and switches to other tabs or apps. Click a person for each month, week, day, page and
 // visit, and a day for its timeline. The admin chooses who is tracked (Who is tracked). The rules are
 // in lib/timeTracking.ts.
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, RefreshCw, X } from 'lucide-react';
+import { RefreshCw, X } from 'lucide-react';
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -233,7 +233,7 @@ function WhoIsTracked({ onChange }: { onChange: () => void }) {
   );
 }
 
-export default function UsageTab({ labels = {}, onBack }: { labels?: Record<string, string>; onBack?: () => void }) {
+export default function UsageTab({ labels = {} }: { labels?: Record<string, string> }) {
   const label = (p: string) => labels[p] || p;
   const [range, setRange] = useState(() => {
     const m = presets()[0];
@@ -312,18 +312,13 @@ export default function UsageTab({ labels = {}, onBack }: { labels?: Record<stri
 
   return (
     <div className="space-y-4">
-      {onBack && (
-        <Button variant="ghost" size="sm" className="-ml-2" onClick={onBack}>
-          <ArrowLeft className="size-4" /> Back to Settings
-        </Button>
-      )}
       <Card>
         <CardHeader>
           <CardTitle>Time on dashboard</CardTitle>
           <CardDescription>
             India time. <b>Time spent</b>: the dashboard tab on screen and in front, with a click, scroll or mouse move in the last {Math.round(IDLE_MS / 60000)} minutes.{' '}
             <b>Open</b>: any dashboard tab open. <b>Not in use</b>: open, but the person was in another tab or app, or nothing was touched. Two open tabs are not
-            counted twice. The keyboard is not recorded. Only you (admin) can see this page.
+            counted twice. The keyboard is not recorded. Only you (admin) can see this section.
           </CardDescription>
           <CardAction>
             <Button variant="outline" size="sm" onClick={() => setTick((t) => t + 1)} disabled={loading}>

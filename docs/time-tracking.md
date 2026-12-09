@@ -1,7 +1,7 @@
 # Time on dashboard: how it works, and how to add it to another dashboard
 
 The SEO dashboard measures how the people the admin chose use it, and the admin sees it on
-**Settings → Time on dashboard** (a button only the admin sees; it is not in the sidebar). This note explains the design, so the same tracker can be added to the Social
+**Activity Log → Time on dashboard** (a section at the bottom of the Activity Log that only the admin sees). This note explains the design, so the same tracker can be added to the Social
 Media Dashboard (social.usaindiacfo.us), whose code lives in its own repository.
 
 ## Who is tracked
