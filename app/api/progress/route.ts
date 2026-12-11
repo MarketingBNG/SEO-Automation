@@ -4,6 +4,8 @@ import { markInterrupted, strategyStarted } from '@/lib/strategy/jobs';
 import { eta, etaFor, runningTimers, startedAt, timerFor } from '@/lib/jobTimer';
 import { requeueOrphanBlogs } from '@/lib/blogJob';
 import * as settings from '@/lib/settings';
+import { getMe } from '@/lib/auth';
+import { hideVendors, seesCosts } from '@/lib/costsView';
 import { methodNotAllowed } from '../_lib/http';
 
 export const runtime = 'nodejs';
@@ -76,13 +78,15 @@ export async function GET() {
   const { aiMode } = await import('@/lib/aiQueue');
   const testing = (await aiMode()) === 'testing';
   const waitingForClaudeCode = testing ? await prisma.ai_jobs.count({ where: { status: 'waiting' } }) : 0;
+  // Amounts, balances and paid tool names are for admins only (lib/costsView.ts).
+  const costs = seesCosts(await getMe().catch(() => null));
   return NextResponse.json({
     testing,
     waitingForClaudeCode,
-    recent,
+    recent: costs ? recent : recent.map((r) => ({ ...r, label: hideVendors(r.label) })),
     aiPaused,
-    credits80,
-    aiPausedReason: aiPaused ? st.ai_paused_reason : null,
+    credits80: costs && credits80,
+    aiPausedReason: aiPaused ? (costs ? st.ai_paused_reason : 'An admin has been told and will start it again.') : null,
     jobs: [...strategyJobs, ...blogJobs, ...otherJobs],
   });
 }

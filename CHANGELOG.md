@@ -4,6 +4,9 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 `main`. Format: `- (part) what changed and what it means for the work`, where the part is the one it
 affects most: writer, fact-check, ops, seo, publisher, social.
 
+## 2026-12-11
+- (ops) AI costs and paid tool names are now for admins only. The AI credits card and /api/ai-credits are admin only; Claude Code's edit token can still read it. Others no longer see the Strategy cost estimate, or balances, amounts and tool names in the banners, Home and the status light. Managers, analysts and testers lose "See AI credits".
+
 ## 2026-12-09
 - (ops) Time on dashboard is now above the Activity Log, in a box of fixed height that scrolls inside (mouse wheel over it), so it no longer sits below the long log. The Activity Log itself is unchanged.
 - (ops) Time on dashboard moved: it is now a section at the bottom of the Activity Log, shown only to the admin (others who can open the Activity Log do not see it). The Settings button for it is gone. Nothing else changes: same report, same Who is tracked list, same data.

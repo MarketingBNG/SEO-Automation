@@ -531,7 +531,8 @@ export default function SettingsTab() {
           You can view settings and AI credits here. Only the admin can change them.
         </div>
       )}
-      <AiCreditsCard />
+      {/* Costs and the models in use: admins only (lib/costsView.ts). */}
+      {isAdmin && <AiCreditsCard />}
       <Section title="Blog rules" description="Calls to action, keyword tracking and lessons learned.">
         <BlogRulesCard canChange={canChange} />
       </Section>

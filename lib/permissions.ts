@@ -4,10 +4,11 @@
 //  admin    everything: settings, AI credits, team and roles, blocking anyone. Cannot be blocked.
 //  manager  sees reports (no download), approves and edits strategy, does content work, assigns
 //           manual tasks, blocks users and analysts.
-//  analyst  sees and downloads all reports, does all content work, sees AI credits (read only).
+//  analyst  sees and downloads all reports, does all content work.
 //           Cannot approve strategy, change settings or manage the team.
 //  user     sees the strategy, asks the assistant, and does the manual tasks assigned to them.
-//  tester   for 48 hours: everything an admin can do except managing the team (roles, blocking).
+//  tester   for 48 hours: everything an admin can do except managing the team (roles, blocking)
+//           and seeing AI credits. Costs and paid tool names are for admins only (lib/costsView.ts).
 //           Then the person becomes a user again, unless the admin gives the role again.
 //
 // A blocked person can still look at the dashboard but cannot take any action.
@@ -45,10 +46,10 @@ export type Action =
 
 const CAN: Record<Role, Action[]> = {
   admin: ['settings.change', 'credits.view', 'credits.change', 'team.view', 'team.roles', 'reports.view', 'reports.download', 'strategy.approve', 'strategy.edit', 'content.work', 'website.change', 'manual.assign', 'manual.do', 'assistant.ask', 'blog.publish_now'],
-  manager: ['credits.view', 'team.view', 'reports.view', 'strategy.approve', 'strategy.edit', 'content.work', 'website.change', 'manual.assign', 'manual.do', 'assistant.ask', 'blog.publish_now'],
-  analyst: ['credits.view', 'reports.view', 'reports.download', 'content.work', 'website.change', 'manual.do', 'assistant.ask'],
+  manager: ['team.view', 'reports.view', 'strategy.approve', 'strategy.edit', 'content.work', 'website.change', 'manual.assign', 'manual.do', 'assistant.ask', 'blog.publish_now'],
+  analyst: ['reports.view', 'reports.download', 'content.work', 'website.change', 'manual.do', 'assistant.ask'],
   user: ['manual.do', 'assistant.ask'],
-  tester: ['settings.change', 'credits.view', 'credits.change', 'reports.view', 'reports.download', 'strategy.approve', 'strategy.edit', 'content.work', 'website.change', 'manual.assign', 'manual.do', 'assistant.ask', 'blog.publish_now'],
+  tester: ['settings.change', 'reports.view', 'reports.download', 'strategy.approve', 'strategy.edit', 'content.work', 'website.change', 'manual.assign', 'manual.do', 'assistant.ask', 'blog.publish_now'],
 };
 
 export const ACTIONS = Object.keys({

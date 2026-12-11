@@ -5,6 +5,8 @@ import { calendarRowsWhere } from '@/lib/strategy/calendarRows';
 import { expertReviewers, requireExpert } from '@/lib/reviewers';
 import { methodNotAllowed } from '../_lib/http';
 import { jsonResponse, sharedJson } from '@/lib/sharedRead';
+import { getMe } from '@/lib/auth';
+import { hideVendors, seesCosts } from '@/lib/costsView';
 
 export const runtime = 'nodejs';
 
@@ -12,7 +14,15 @@ export const runtime = 'nodejs';
 // went live recently. One call, a handful of small queries, no external services.
 // The same for everyone: shared for 5 seconds unless something changes (lib/sharedRead.ts).
 export async function GET() {
-  return jsonResponse(await sharedJson('home', 5000, homeNow));
+  const text = await sharedJson('home', 5000, homeNow);
+  if (seesCosts(await getMe().catch(() => null))) return jsonResponse(text);
+  // Not an admin: no balances, amounts or paid tool names (lib/costsView.ts).
+  const home = JSON.parse(text);
+  home.attention = (home.attention || []).map((a: { kind: string; title: string; detail: string }) =>
+    a.kind === 'credits'
+      ? { ...a, title: 'AI work is paused', detail: 'An admin has been told and will start it again.', href: '/' }
+      : { ...a, title: hideVendors(a.title), detail: hideVendors(a.detail) });
+  return jsonResponse(JSON.stringify(home));
 }
 
 async function homeNow() {
