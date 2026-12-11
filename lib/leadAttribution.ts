@@ -10,10 +10,12 @@ import prisma from './prisma';
 import * as settings from './settings';
 import { zohoGet } from './zoho';
 import { DEFAULT_CTAS, pickCta } from './strategy/core';
+import { WON } from './websiteRevenue';
 
 const TRACK_FIELD = /utm|landing|first.?visit|referr|source.?url|page.?url|campaign/i;
 const CONSULT = /consult|meeting|call (?:booked|done|scheduled)|qualified|contacted|proposal|discovery|demo|negotiat/i;
-const SIGNED = /closed.?won|\bwon\b|signed|onboard|engaged|retainer|paid/i;
+// This account's won stages (Project In Progress, Deal Complete, ...) as well as the usual names.
+const SIGNED = WON;
 
 async function trackingFields(module) {
   const json = await zohoGet(`/crm/v2/settings/fields?module=${module}`);

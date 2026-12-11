@@ -156,4 +156,4 @@ async function getAiReferrals(startDate, endDate, { signal }: any = {}) {
   return { sessions, conversions, bySource, topLandingPages };
 }
 
-export { getSummary, getSummaryForRange, getTopLandingPages, getOrganicLandingPages, getAiReferrals };
+export { getSummary, getSummaryForRange, getTopLandingPages, getOrganicLandingPages, getAiReferrals, runReport };

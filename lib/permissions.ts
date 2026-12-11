@@ -154,7 +154,7 @@ export function actionFor(method: string, path: string): Action | null {
     if (/^\/api\/performance\/download|^\/api\/audit\/[^/]+\/download/.test(p)) return 'reports.download';
     // Keyword research (Write a blog) is a paid SE Ranking lookup: content work, like the tab it serves.
     if (/^\/api\/seranking\/research$/.test(p)) return 'content.work';
-    if (/^\/api\/(performance|ga4|gsc|seranking|clarity|blog-analytics|zoho\/leads|zoho\/pipeline|zoho\/business)/.test(p)) return 'reports.view';
+    if (/^\/api\/(performance|ga4|gsc|seranking|clarity|blog-analytics|zoho\/leads|zoho\/pipeline|zoho\/business|zoho\/website-revenue)/.test(p)) return 'reports.view';
     if (/^\/api\/(ai-credits|agent)/.test(p)) return 'credits.view';
     if (/^\/api\/training\/admin/.test(p)) return 'team.view';
     if (/^\/api\/team/.test(p)) return 'team.view';

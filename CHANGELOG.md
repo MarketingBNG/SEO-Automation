@@ -5,6 +5,7 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 affects most: writer, fact-check, ops, seo, publisher, social.
 
 ## 2026-12-11
+- (seo) Performance > Overall: new "Revenue from the website (last 3 months)" report. For Calendly bookings, phone calls, emails, WhatsApp and the website form it shows the clicks (Google Analytics), the leads, deals, won revenue and open pipeline (Zoho CRM), by channel and by month, with the pages where clicks happen and (admin and managers) the deal and lead lists. Business results now count this account's won stages (Project In Progress, Deal Complete, Project Completed, Commercials Accepted) as signed; before, none matched.
 - (ops) AI costs and paid tool names are now for admins only. The AI credits card and /api/ai-credits are admin only; Claude Code's edit token can still read it. Others no longer see the Strategy cost estimate, or balances, amounts and tool names in the banners, Home and the status light. Managers, analysts and testers lose "See AI credits".
 - (ops) Costs and paid tools, the rest: the Settings connections and their tests, money in the Activity Log, the optimise and check-and-fix cost hints and the admin's guide are now admin only too. Team & Roles and one-person grants cannot give AI credits to anyone else, and the assistant does not tell other roles any cost or paid tool.
 
