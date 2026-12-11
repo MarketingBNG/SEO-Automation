@@ -10,7 +10,7 @@ import prisma from './prisma';
 import * as settings from './settings';
 import { zohoGet } from './zoho';
 import { DEFAULT_CTAS, pickCta } from './strategy/core';
-import { WON } from './websiteRevenue';
+import { WON, usdOf } from './websiteRevenue';
 
 const TRACK_FIELD = /utm|landing|first.?visit|referr|source.?url|page.?url|campaign/i;
 const CONSULT = /consult|meeting|call (?:booked|done|scheduled)|qualified|contacted|proposal|discovery|demo|negotiat/i;
@@ -84,7 +84,7 @@ export async function businessResults({ days = 90 } = {}) {
 
   const [leadFields, dealFields] = await Promise.all([trackingFields('Leads'), trackingFields('Deals')]);
   const leads = await allRecords('Leads', ['Lead_Source', 'Lead_Status', 'Created_Time', 'Full_Name', ...leadFields.map((f) => f.api)]);
-  const deals = await allRecords('Deals', ['Stage', 'Amount', 'Created_Time', 'Lead_Source', 'Deal_Name', ...dealFields.map((f) => f.api)]);
+  const deals = await allRecords('Deals', ['Stage', 'Amount', 'Exchange_Rate', 'Created_Time', 'Lead_Source', 'Deal_Name', ...dealFields.map((f) => f.api)]);
 
   const inWindow = (r) => !r.Created_Time || new Date(r.Created_Time) >= since;
   const byTopic = new Map();
@@ -110,7 +110,7 @@ export async function businessResults({ days = 90 } = {}) {
     const post = attribute(d, dealFields, posts);
     if (!post && !/blog|organic|seo|website|google/i.test(d.Lead_Source || '')) continue;
     bump(post, 'consults');
-    if (SIGNED.test(d.Stage || '')) bump(post, 'signed', d.Amount);
+    if (SIGNED.test(d.Stage || '')) bump(post, 'signed', usdOf(d));
   }
 
   const topics = [...byTopic.values()].sort((a, b) => b.signed - a.signed || b.consults - a.consults || b.leads - a.leads);

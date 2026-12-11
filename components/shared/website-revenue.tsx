@@ -13,6 +13,7 @@ const num = (n: number) => (n ? n.toLocaleString('en-US') : '-');
 const day = (s: string) => (s ? new Date(s).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '');
 const CLICK_NAME: Record<string, string> = { calendly: 'Bookings', phone: 'Number clicks', email: 'Email clicks', whatsapp: 'WhatsApp clicks', form: 'Form sends', check: '' };
 const KIND: Record<string, string> = { won: 'Won', open: 'Open', lost: 'Lost' };
+const rate = (won: number, leads: number) => (leads ? `${((won / leads) * 100).toFixed(1)}%` : '-');
 
 export function WebsiteRevenue() {
   const [d, setD] = useState<any>(null);
@@ -70,6 +71,53 @@ export function WebsiteRevenue() {
                   <div className="text-lg font-semibold">{v}</div>
                 </div>
               ))}
+            </div>
+
+            <div className="space-y-2 rounded-lg border p-3">
+              <div className="font-medium">Leads that came in and how many were won</div>
+              <p className="text-xs text-muted-foreground">
+                Leads created in Zoho in these 3 months from the website channels. Became a deal: the lead was converted to a deal. Won: that deal is in a won stage. Win rate: won leads out of all leads.
+                Some deals are made in Zoho directly, without a lead, so the Won deals count further down can be higher than the won leads here.
+              </p>
+              <div className="grid gap-3 sm:grid-cols-4">
+                {[
+                  ['Leads that came in', num(d.totals.leads)],
+                  ['Became a deal', num(d.totals.toDeal)],
+                  ['Won', num(d.totals.leadWon)],
+                  ['Win rate', rate(d.totals.leadWon, d.totals.leads)],
+                ].map(([k, v]) => (
+                  <div key={k} className="rounded-lg border p-3">
+                    <div className="text-muted-foreground">{k}</div>
+                    <div className="text-lg font-semibold">{v}</div>
+                  </div>
+                ))}
+              </div>
+              <DataTable head={['Channel', 'Leads', 'Became a deal', 'Won', 'Win rate']}>
+                {channels.filter((c: any) => c.key !== 'check').map((c: any) => (
+                  <tr key={c.key}>
+                    <td className={TD}>{c.label}</td>
+                    <td className={TD_MUTED}>{num(c.leads)}</td>
+                    <td className={TD_MUTED}>{num(c.toDeal)}</td>
+                    <td className={TD}>{num(c.leadWon)}</td>
+                    <td className={TD}>{rate(c.leadWon, c.leads)}</td>
+                  </tr>
+                ))}
+                <tr className="font-semibold">
+                  <td className={TD}>Total</td><td className={TD}>{num(d.totals.leads)}</td><td className={TD}>{num(d.totals.toDeal)}</td>
+                  <td className={TD}>{num(d.totals.leadWon)}</td><td className={TD}>{rate(d.totals.leadWon, d.totals.leads)}</td>
+                </tr>
+              </DataTable>
+              <DataTable head={['Month', 'Leads', 'Became a deal', 'Won', 'Win rate']}>
+                {d.months.map((m: any) => (
+                  <tr key={m.month}>
+                    <td className={TD}>{m.label}</td>
+                    <td className={TD_MUTED}>{num(m.leads)}</td>
+                    <td className={TD_MUTED}>{num(m.toDeal)}</td>
+                    <td className={TD}>{num(m.leadWon)}</td>
+                    <td className={TD}>{rate(m.leadWon, m.leads)}</td>
+                  </tr>
+                ))}
+              </DataTable>
             </div>
 
             <div className="space-y-1">
@@ -173,9 +221,9 @@ export function WebsiteRevenue() {
                 <details className="rounded-lg border p-3">
                   <summary className="cursor-pointer font-medium">Leads from the website ({d.leads.length})</summary>
                   <div className="mt-2">
-                    <DataTable head={['Lead', 'Channel', 'Zoho source', 'Status', 'Converted', 'Created']}>
+                    <DataTable head={['Lead', 'Channel', 'Zoho source', 'Status', 'Deal', 'Created']}>
                       {d.leads.map((x: any, i: number) => (
-                        <tr key={i}><td className={TD}>{x.name}</td><td className={TD_MUTED}>{label(x.channel)}</td><td className={TD_MUTED}>{x.source}</td><td className={TD_MUTED}>{x.status}</td><td className={TD_MUTED}>{x.converted ? 'Yes' : ''}</td><td className={TD_MUTED}>{day(x.created)}</td></tr>
+                        <tr key={i}><td className={TD}>{x.name}</td><td className={TD_MUTED}>{label(x.channel)}</td><td className={TD_MUTED}>{x.source}</td><td className={TD_MUTED}>{x.status}</td><td className={x.outcome === 'won' ? TD : TD_MUTED}>{x.dealStage ? `${x.dealStage} (${KIND[x.outcome] || ''})` : x.converted ? 'Converted, no deal' : ''}</td><td className={TD_MUTED}>{day(x.created)}</td></tr>
                       ))}
                     </DataTable>
                   </div>

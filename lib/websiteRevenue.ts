@@ -14,6 +14,20 @@ import { zohoGet } from './zoho';
 
 const DAY = 86400000;
 
+// A deal's Amount is in the deal's own currency (some are in INR). Exchange_Rate is how many of that
+// currency make one US dollar (the account's home currency), so Amount / Exchange_Rate is in dollars.
+export const usdOf = (d: { Amount?: unknown; Exchange_Rate?: unknown } | null | undefined) => {
+  const amount = Number(d?.Amount || 0);
+  const rate = Number(d?.Exchange_Rate || 1);
+  return rate > 0 ? amount / rate : amount;
+};
+
+// The lead's deal, when it was converted.
+export const dealIdOf = (l) => {
+  const id = l?.Converted_Deal?.id || l?.$converted_detail?.deal?.id || l?.$converted_detail?.deal;
+  return id ? String(id) : null;
+};
+
 // Website channels, by Zoho Lead Source (matched on the picklist value, so a renamed value still fits).
 export const CHANNELS = [
   { key: 'calendly', label: 'Calendly booking', source: /calendly/i, events: ['book_call'] },
@@ -110,7 +124,7 @@ export async function websiteRevenue({ months = 3, now = new Date() } = {}) {
   const pick = (vals) => [...new Set([...vals, ...KNOWN_SOURCES])].filter((v) => channelOf(v));
 
   const leadFields = ['Full_Name', 'Lead_Source', 'Lead_Status', 'Created_Time', 'Converted__s', 'Converted_Deal'];
-  const dealFields = ['Deal_Name', 'Lead_Source', 'Stage', 'Amount', 'Created_Time', 'Closing_Date'];
+  const dealFields = ['Deal_Name', 'Lead_Source', 'Stage', 'Amount', 'Currency', 'Exchange_Rate', 'Created_Time', 'Closing_Date'];
   const leadLists = await Promise.all(pick(leadValues).map((v) =>
     search('Leads', `((Lead_Source:equals:${crit(v)})and(Created_Time:greater_equal:${sinceZ}))`, leadFields, '&converted=both').catch((e) => ({ error: `${v}: ${e.message}` }))));
   const dealLists = await Promise.all(pick(dealValues).map((v) =>
@@ -121,8 +135,8 @@ export async function websiteRevenue({ months = 3, now = new Date() } = {}) {
 
   // A website lead converted to a deal: follow it, even when the deal has no Lead Source of its own.
   for (const l of leads) {
-    const id = l.Converted_Deal?.id || l.$converted_detail?.deal?.id || l.$converted_detail?.deal;
-    if (!id || deals.has(String(id))) continue;
+    const id = dealIdOf(l);
+    if (!id || deals.has(id)) continue;
     try {
       const d = (await zohoGet(`/crm/v2/Deals/${id}?fields=${dealFields.join(',')}`)).data?.[0];
       if (d) deals.set(d.id, { ...d, channel: channelOf(l.Lead_Source), viaLead: true });
@@ -137,7 +151,9 @@ export async function websiteRevenue({ months = 3, now = new Date() } = {}) {
     gaError = e.message;
   }
 
-  const blank = () => ({ clicks: 0, leads: 0, deals: 0, won: 0, revenue: 0, open: 0, pipeline: 0, lost: 0 });
+  // leads: leads that came in; toDeal: of them, converted to a deal; leadWon: of them, whose deal is won.
+  // deals / won / revenue count every website deal, including deals made in Zoho without a lead.
+  const blank = () => ({ clicks: 0, leads: 0, toDeal: 0, leadWon: 0, deals: 0, won: 0, revenue: 0, open: 0, pipeline: 0, lost: 0 });
   const rows = new Map([...CHANNELS.map((c) => [c.key, { key: c.key, label: c.label, events: c.events, ...blank(), byMonth: Object.fromEntries(monthKeys.map((m) => [m, blank()])) }]),
     ['check', { key: 'check', label: 'Landing Page (not counted)', events: [], ...blank(), byMonth: Object.fromEntries(monthKeys.map((m) => [m, blank()])) }]]);
   const add = (ch, month, k, n = 1) => {
@@ -155,15 +171,20 @@ export async function websiteRevenue({ months = 3, now = new Date() } = {}) {
   for (const l of leads) {
     const ch = channelOf(l.Lead_Source);
     if (!ch || new Date(l.Created_Time) < since) continue;
-    add(ch, monthKey(l.Created_Time), 'leads');
-    leadList.push({ name: l.Full_Name || '', channel: ch, source: l.Lead_Source, status: l.Lead_Status || '', created: l.Created_Time, converted: Boolean(l.Converted__s) });
+    const m = monthKey(l.Created_Time);
+    add(ch, m, 'leads');
+    const deal = deals.get(dealIdOf(l) || '');
+    const outcome = deal ? stageKind(deal.Stage) : null;
+    if (deal) add(ch, m, 'toDeal');
+    if (outcome === 'won') add(ch, m, 'leadWon');
+    leadList.push({ name: l.Full_Name || '', channel: ch, source: l.Lead_Source, status: l.Lead_Status || '', created: l.Created_Time, converted: Boolean(l.Converted__s), dealStage: deal?.Stage || '', outcome });
   }
   const dealList = [];
   for (const d of deals.values()) {
     if (!d.channel || new Date(d.Created_Time) < since) continue;
     const m = monthKey(d.Created_Time);
     const kind = stageKind(d.Stage);
-    const amount = Number(d.Amount || 0);
+    const amount = usdOf(d);
     add(d.channel, m, 'deals');
     if (kind === 'won') {
       add(d.channel, m, 'won');
