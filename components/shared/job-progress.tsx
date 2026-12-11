@@ -21,6 +21,8 @@ const STOPPABLE = /^(audit|rewrite)-\d+$/;
 export function JobProgress({ onOpen }: { onOpen?: (kind: string) => void }) {
   // Stopping an audit or rewrite needs content.work (POST /api/audit/stop).
   const canStop = useRole().can('content.work');
+  // Paid tool names and the AI credits screen are for admins only (lib/costsView.ts).
+  const isAdmin = useRole().role === 'admin';
   const [jobs, setJobs] = useState<any[]>([]);
   const [recent, setRecent] = useState<any[]>([]);
   const [dismissed, setDismissed] = useState<number>(() => {
@@ -108,16 +110,16 @@ export function JobProgress({ onOpen }: { onOpen?: (kind: string) => void }) {
       {testing.on && (
         <button type="button" onClick={() => onOpen?.('settings')} className="flex w-fit items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-0.5 text-left text-xs font-medium text-amber-800 dark:text-amber-300">
           <FlaskConical className="size-3.5" />
-          TESTING · runs on Claude Code subscription, no API credits
-          {testing.waiting > 0 && <span className="font-normal">· {testing.waiting} waiting for Claude Code</span>}
+          {isAdmin ? 'TESTING · runs on Claude Code subscription, no API credits' : 'TESTING'}
+          {testing.waiting > 0 && <span className="font-normal">· {testing.waiting} waiting{isAdmin ? ' for Claude Code' : ''}</span>}
         </button>
       )}
       {paused && (
         <button type="button" onClick={() => onOpen?.('settings')} className="block w-full rounded-md border border-red-500/40 bg-red-500/10 px-2 py-1 text-left text-xs">
-          <strong>AI work is paused:</strong> {paused} Open Settings &gt; AI credits to add the new balance.
+          <strong>AI work is paused:</strong> {paused}{isAdmin ? ' Open Settings > AI credits to add the new balance.' : ''}
         </button>
       )}
-      {credits80 && (
+      {credits80 && isAdmin && (
         <button type="button" onClick={() => onOpen?.('settings')} className="block w-full rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-left text-xs">
           <strong>AI credits: 80% of the balance is used.</strong> Top up at console.anthropic.com, then enter the new balance in Settings &gt; AI credits.
         </button>

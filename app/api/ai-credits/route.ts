@@ -11,6 +11,14 @@ import { strategyProgress } from '@/lib/strategy/progress';
 import * as settings from '@/lib/settings';
 import { runningTimers } from '@/lib/jobTimer';
 import { jsonResponse, sharedJson } from '@/lib/sharedRead';
+import { hasDraftToken } from '@/lib/draftToken';
+
+// Costs, balances and the models in use are for admins only (and Claude Code's read-only edit token).
+async function notAdmin(req: NextRequest, token: boolean) {
+  if (token && hasDraftToken(req)) return null;
+  if ((await getMe())?.role === 'admin') return null;
+  return NextResponse.json({ error: 'Only an admin can see or change AI credits.' }, { status: 403 });
+}
 
 export const runtime = 'nodejs';
 
@@ -19,6 +27,8 @@ export const runtime = 'nodejs';
 // The answer is the same for everyone and takes some 20 database queries: shared for 5 seconds
 // (lib/sharedRead.ts; a POST here, or any other change, makes the next read fresh).
 export async function GET(req: NextRequest) {
+  const refused = await notAdmin(req, true);
+  if (refused) return refused;
   const days = Math.min(90, Math.max(0, Number(req.nextUrl.searchParams.get('days')) || 0));
   return jsonResponse(await sharedJson(`ai-credits:${days}`, 5000, () => creditsNow(days)));
 }
@@ -97,6 +107,8 @@ async function usdInr(): Promise<{ rate: number; at: string } | null> {
 // POST { action: 'set_balance', balance, threshold? } after a top-up (also lifts the pause),
 // { action: 'test_keys' }, { action: 'resume' } or { action: 'pause' }.
 export async function POST(req: NextRequest) {
+  const refused = await notAdmin(req, false);
+  if (refused) return refused;
   const body: any = (await req.json().catch(() => ({}))) || {};
   const actor = await getActor();
   if (body.action === 'set_balance') {

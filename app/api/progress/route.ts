@@ -4,8 +4,9 @@ import { markInterrupted, strategyStarted } from '@/lib/strategy/jobs';
 import { eta, etaFor, runningTimers, startedAt, timerFor } from '@/lib/jobTimer';
 import { requeueOrphanBlogs } from '@/lib/blogJob';
 import * as settings from '@/lib/settings';
-import { methodNotAllowed } from '../_lib/http';
 import { getMe } from '@/lib/auth';
+import { hideVendors, seesCosts } from '@/lib/costsView';
+import { methodNotAllowed } from '../_lib/http';
 
 export const runtime = 'nodejs';
 
@@ -47,9 +48,7 @@ export async function GET() {
   const st = await settings.getMany(['ai_paused', 'ai_paused_reason', 'credit_balance_set_at', 'credit_balance_usd', 'credit_alert_80_for']);
   const aiPaused = st.ai_paused === '1';
   const stamp = `${st.credit_balance_set_at}|${st.credit_balance_usd}`;
-  // Costs are for the admin alone: others see that AI work is paused, not the credit figures.
-  const admin = (await getMe())?.role === 'admin';
-  const credits80 = admin && !aiPaused && st.credit_alert_80_for === stamp;
+  const credits80 = !aiPaused && st.credit_alert_80_for === stamp;
   // Finished (or failed) in the last 15 minutes: audits, rewrites, blogs, publishes.
   const since = new Date(Date.now() - 15 * 60000).toISOString().slice(0, 19).replace('T', ' ');
   const done = await prisma.activity_log.findMany({
@@ -79,13 +78,15 @@ export async function GET() {
   const { aiMode } = await import('@/lib/aiQueue');
   const testing = (await aiMode()) === 'testing';
   const waitingForClaudeCode = testing ? await prisma.ai_jobs.count({ where: { status: 'waiting' } }) : 0;
+  // Amounts, balances and paid tool names are for admins only (lib/costsView.ts).
+  const costs = seesCosts(await getMe().catch(() => null));
   return NextResponse.json({
     testing,
     waitingForClaudeCode,
-    recent,
+    recent: costs ? recent : recent.map((r) => ({ ...r, label: hideVendors(r.label) })),
     aiPaused,
-    credits80,
-    aiPausedReason: aiPaused ? (admin ? st.ai_paused_reason : 'AI work is paused by the admin.') : null,
+    credits80: costs && credits80,
+    aiPausedReason: aiPaused ? (costs ? st.ai_paused_reason : 'An admin has been told and will start it again.') : null,
     jobs: [...strategyJobs, ...blogJobs, ...otherJobs],
   });
 }

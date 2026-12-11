@@ -6,6 +6,8 @@ import { methodNotAllowed } from '../_lib/http';
 import { calendarRowsWhere } from '@/lib/strategy/calendarRows';
 import { istText } from '@/lib/time';
 import { jsonResponse, sharedJson } from '@/lib/sharedRead';
+import { getMe } from '@/lib/auth';
+import { hideVendors, seesCosts } from '@/lib/costsView';
 
 export const runtime = 'nodejs';
 
@@ -19,7 +21,13 @@ const toMs = (s: string) => Date.parse(String(s).replace(' ', 'T') + (String(s).
 // The light is the same for everyone and every open tab polls it: one answer is shared for 5 seconds
 // (lib/sharedRead.ts; it read the whole calendar for each poll: 5 queries and about 800 rows).
 export async function GET() {
-  return jsonResponse(await sharedJson('status', 5000, light));
+  const text = await sharedJson('status', 5000, light);
+  if (seesCosts(await getMe().catch(() => null))) return jsonResponse(text);
+  // Not an admin: no balances, amounts or paid tool names (lib/costsView.ts).
+  const st = JSON.parse(text);
+  st.problems = (st.problems || []).map((p: string) => (p.startsWith('AI work is paused') ? 'AI work is paused. An admin has been told.' : hideVendors(p)));
+  st.notes = (st.notes || []).map((n: string) => hideVendors(n));
+  return jsonResponse(JSON.stringify(st));
 }
 
 async function light() {

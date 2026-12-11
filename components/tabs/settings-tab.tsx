@@ -531,8 +531,7 @@ export default function SettingsTab() {
           You can view settings here. Only the admin can change them.
         </div>
       )}
-      {/* AI credits and the connected tools (with their accounts and costs) are for the admin alone;
-          the server refuses their data to everyone else too. */}
+      {/* Costs and the models in use: admins only (lib/costsView.ts). */}
       {isAdmin && <AiCreditsCard />}
       <Section title="Blog rules" description="Calls to action, keyword tracking and lessons learned.">
         <BlogRulesCard canChange={canChange} />

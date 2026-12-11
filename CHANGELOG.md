@@ -5,7 +5,8 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 affects most: writer, fact-check, ops, seo, publisher, social.
 
 ## 2026-12-11
-- (ops) Costs and paid tools are for the admin only: AI credits, spend, the strategy's cost box, the cost of an update or an optimise, the 80% credit alert, the Settings connections and their tests, and the admin's guide are hidden from every other role (tester included), on screen and on the server. Team & Roles and one-person grants cannot open them to anyone else, and the assistant does not tell other roles any cost or paid tool.
+- (ops) AI costs and paid tool names are now for admins only. The AI credits card and /api/ai-credits are admin only; Claude Code's edit token can still read it. Others no longer see the Strategy cost estimate, or balances, amounts and tool names in the banners, Home and the status light. Managers, analysts and testers lose "See AI credits".
+- (ops) Costs and paid tools, the rest: the Settings connections and their tests, money in the Activity Log, the optimise and check-and-fix cost hints and the admin's guide are now admin only too. Team & Roles and one-person grants cannot give AI credits to anyone else, and the assistant does not tell other roles any cost or paid tool.
 
 ## 2026-12-09
 - (ops) Time on dashboard is now above the Activity Log, in a box of fixed height that scrolls inside (mouse wheel over it), so it no longer sits below the long log. The Activity Log itself is unchanged.

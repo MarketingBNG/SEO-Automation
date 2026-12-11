@@ -251,10 +251,10 @@ tool({
     const { strategyProgress } = await import('@/lib/strategy/progress');
     const running = await prisma.seo_strategies.findMany({ where: { status: { in: ['generating', 'paused', 'stopping'] } }, select: { id: true, status: true, progress_stage: true, progress_percent: true, error: true } });
     const id = i.id || (await latestStrategyId().catch(() => 0));
-    const progress: any = id ? await strategyProgress(id) : null;
-    // Costs are for the admin alone.
-    if (progress && ctx?.me?.role !== 'admin') delete progress.cost;
-    return { progress, generating: running };
+    const progress = id ? await strategyProgress(id) : null;
+    // The AI cost estimate is for admins only (lib/costsView.ts).
+    const { seesCosts } = await import('@/lib/costsView');
+    return { progress: progress && !seesCosts(ctx?.me) ? { ...progress, cost: null } : progress, generating: running };
   },
 });
 

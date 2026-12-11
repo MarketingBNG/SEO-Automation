@@ -8,7 +8,7 @@
 //           Cannot approve strategy, change settings or manage the team.
 //  user     sees the strategy, asks the assistant, and does the manual tasks assigned to them.
 //  tester   for 48 hours: everything an admin can do except managing the team (roles, blocking)
-//           and seeing costs and the paid tools.
+//           and seeing AI credits. Costs and paid tool names are for admins only (lib/costsView.ts).
 //           Then the person becomes a user again, unless the admin gives the role again.
 //
 // A blocked person can still look at the dashboard but cannot take any action.
