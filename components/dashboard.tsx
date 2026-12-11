@@ -22,6 +22,7 @@ import { PageJump } from '@/components/shared/page-jump';
 
 import dynamic from 'next/dynamic';
 import { useRole } from '@/hooks/use-role';
+import { useTimeTracker } from '@/hooks/use-time-tracker';
 import { defaultAccess } from '@/lib/permissions';
 import { TabBoundary } from '@/components/shared/tab-boundary';
 import { ConsentGate } from '@/components/consent-gate';
@@ -46,6 +47,7 @@ const MeetingsTab = dynamic(() => import('@/components/tabs/meetings-tab'), { lo
 const ActivityTab = dynamic(() => import('@/components/tabs/activity-tab'), { loading });
 const SettingsTab = dynamic(() => import('@/components/tabs/settings-tab'), { loading });
 const TeamTab = dynamic(() => import('@/components/tabs/team-tab'), { loading });
+const UsageTab = dynamic(() => import('@/components/tabs/usage-tab'), { loading });
 const GuideTab = dynamic(() => import('@/components/tabs/guide-tab'), { loading });
 const StrategyTab = dynamic(() => import('@/components/tabs/strategy-tab'), { loading });
 const MonthRunning = dynamic(() => import('@/components/tabs/strategy-tab').then((m) => m.MonthRunning), { loading });
@@ -98,6 +100,7 @@ const GROUP_LABEL: Record<(typeof GROUPS)[number], string> = {
 };
 const PERFORMANCE_VIEWS: string[] = ['overall', 'seo', 'aeo', 'geo', 'sxo'];
 const isTab = (v: string | null): v is TabKey => !!v && TABS.some((t) => t.key === v);
+const PAGE_LABELS: Record<string, string> = Object.fromEntries(TABS.map((t) => [t.key, t.label]));
 
 // Where the sidebar list was scrolled to. Kept outside the component, so it survives anything that
 // mounts the list again (the phone sidebar is a sheet that is made afresh every time it opens, and
@@ -244,6 +247,8 @@ export default function Dashboard() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setVisited((v) => (v.has(shown) ? v : new Set(v).add(shown)));
   }, [shown]);
+  // Active time on the dashboard, by page, for the admin's Time on dashboard page.
+  useTimeTracker(shown, !!session?.user?.email);
 
   return (
     <SidebarProvider>
@@ -403,7 +408,17 @@ export default function Dashboard() {
               {PERFORMANCE_VIEWS.includes(k) && <PerformanceTab view={k as 'overall' | 'seo' | 'aeo' | 'geo' | 'sxo'} onOpen={setTab} />}
               {k === 'training' && <TrainingTab />}
               {k === 'meetings' && <MeetingsTab />}
-              {k === 'activity' && <ActivityTab />}
+              {k === 'activity' && (
+                <>
+                  {/* Time on dashboard: above the Activity Log, for the admin only (others who see the log do not). */}
+                  {who.loaded && who.role === 'admin' && (
+                    <div className="mb-6">
+                      <UsageTab labels={PAGE_LABELS} />
+                    </div>
+                  )}
+                  <ActivityTab />
+                </>
+              )}
               {k === 'settings' && <SettingsTab />}
               {k === 'team' && <TeamTab />}
               {k === 'guide' && <GuideTab tabs={TABS} groups={GROUP_LABEL} onOpen={setTab} />}

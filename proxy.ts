@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getToken } from 'next-auth/jwt';
-import { actionFor, allows, deniedMessage, isPaidRead, isRole, roleAccess, type Access, type Grant } from '@/lib/permissions';
+import { actionFor, allows, deniedMessage, isPaidRead, isPassiveWrite, isRole, roleAccess, type Access, type Grant } from '@/lib/permissions';
 import { draftTokenAllows, hasDraftToken } from '@/lib/draftToken';
 import { cronAllows, hasCronSecret } from '@/lib/cronSecret';
 import { hasWorkToken, workTokenAllows } from '@/lib/workToken';
@@ -65,7 +65,8 @@ export async function proxy(req: NextRequest) {
       }
       const role = live ? live.role : isRole(token.role) ? token.role : 'user';
       const blocked = live ? live.blocked : Boolean(token.blocked);
-      const write = req.method !== 'GET' && req.method !== 'HEAD';
+      // The time heartbeat is not an action (lib/permissions.ts isPassiveWrite): no block or training check.
+      const write = req.method !== 'GET' && req.method !== 'HEAD' && !isPassiveWrite(req.method, pathname);
       const action = actionFor(req.method, pathname);
       // A GET that changes a connection (settings.change) or spends on a paid lookup (isPaidRead:
       // SE Ranking, a fresh AI explanation) counts as an action.

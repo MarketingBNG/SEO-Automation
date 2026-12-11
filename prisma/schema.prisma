@@ -991,3 +991,85 @@ model timesheet_sync_queue {
   @@id([email, day])
   @@index([status])
 }
+
+// Time each person spends on the dashboard and what they do there (lib/timeTracking.ts). The browser
+// sorts each moment a tab is open into active (on screen, in front, used in the last 3 minutes), idle
+// (on screen, not used) or background (another tab or app in front), counts clicks and scrolls (key
+// presses are not recorded at all), and sends a heartbeat every 30 seconds. Only the people in
+// user_time_tracked are tracked.
+// One row per person per IST day. Active and open time are not counted twice across open tabs.
+model user_time_days {
+  email        String
+  day          String  // YYYY-MM-DD (IST)
+  active_ms    Int     @default(0)
+  open_ms      Int     @default(0) // a dashboard tab was open (active + idle + background)
+  first_at     String? // first activity (UTC 'YYYY-MM-DD HH:MM:SS')
+  last_at      String? // last activity
+  clicks       Int     @default(0)
+  scrolls      Int     @default(0)
+  views        Int     @default(0) // pages opened
+  switches     Int     @default(0) // switches to another tab or app
+  last_beat_ms Float   @default(0) // server time (ms) of the last credited active time
+  last_open_ms Float   @default(0) // server time (ms) of the last credited open time
+
+  @@id([email, day])
+  @@index([day])
+}
+
+// One visit: a browser tab, from opening until it closes or sends nothing for 30 minutes (or IST midnight).
+model user_time_sessions {
+  id            Int     @id @default(autoincrement())
+  email         String
+  day           String  // YYYY-MM-DD (IST)
+  client_key    String  // random id the browser tab made for itself
+  device        String? // 'Chrome on Windows'
+  started_at    String  // UTC 'YYYY-MM-DD HH:MM:SS'
+  last_at       String
+  active_ms     Int     @default(0)
+  idle_ms       Int     @default(0) // on screen, not used
+  background_ms Int     @default(0) // open while the person was in another tab or app
+  clicks        Int     @default(0)
+  scrolls       Int     @default(0)
+  views         Int     @default(0)
+  switches      Int     @default(0)
+
+  @@index([email, day])
+  @@index([client_key])
+}
+
+// Active time and actions per dashboard page (sidebar key) per person per IST day.
+model user_time_pages {
+  email     String
+  day       String // YYYY-MM-DD (IST)
+  page      String
+  active_ms Int    @default(0)
+  views     Int    @default(0)
+  clicks    Int    @default(0)
+  scrolls   Int    @default(0)
+
+  @@id([email, day, page])
+}
+
+// The timeline: dashboard opened, page opened, switched to another tab or app (and for how long),
+// idle on screen (and for how long), tab closed.
+model user_time_events {
+  id         Int     @id @default(autoincrement())
+  email      String
+  day        String  // YYYY-MM-DD (IST) of the moment it happened
+  session_id Int?
+  kind       String  // open | page | away | idle | close
+  page       String?
+  via        String? // away: tab | app
+  at         String  // UTC 'YYYY-MM-DD HH:MM:SS' (server clock)
+  ms         Int     @default(0) // away / idle: how long
+
+  @@index([email, day])
+}
+
+// The people whose dashboard time is tracked. The admin adds and removes them on the Time on dashboard
+// page; nobody else's browser sends anything.
+model user_time_tracked {
+  email    String  @id
+  added_by String?
+  added_at String  @default(dbgenerated("to_char((now() AT TIME ZONE 'utc'::text), 'YYYY-MM-DD HH24:MI:SS'::text)"))
+}
