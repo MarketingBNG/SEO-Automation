@@ -244,14 +244,17 @@ tool({
 tool({
   name: 'strategy_progress',
   kind: 'read',
-  description: 'How far a strategy has got (blogs written, in review, published; backlinks; fixes) and the estimated AI cost for its 30 days. Also lists strategies being generated.',
+  description: 'How far a strategy has got (blogs written, in review, published; backlinks; fixes) and, for the admin only, the estimated AI cost for its 30 days. Also lists strategies being generated.',
   input_schema: obj({ id: int }),
   summarize: (i) => `Read strategy progress${i.id ? ` #${i.id}` : ''}`,
-  run: async (i) => {
+  run: async (i, ctx) => {
     const { strategyProgress } = await import('@/lib/strategy/progress');
     const running = await prisma.seo_strategies.findMany({ where: { status: { in: ['generating', 'paused', 'stopping'] } }, select: { id: true, status: true, progress_stage: true, progress_percent: true, error: true } });
     const id = i.id || (await latestStrategyId().catch(() => 0));
-    return { progress: id ? await strategyProgress(id) : null, generating: running };
+    const progress: any = id ? await strategyProgress(id) : null;
+    // Costs are for the admin alone.
+    if (progress && ctx?.me?.role !== 'admin') delete progress.cost;
+    return { progress, generating: running };
   },
 });
 

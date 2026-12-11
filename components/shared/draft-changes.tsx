@@ -5,11 +5,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronDown, History, Loader2, Sparkles, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useRole } from '@/hooks/use-role';
 
 const KIND: Record<string, string> = { edit: 'Edited', upload: 'Word file uploaded', reupload: 'Re-uploaded', optimise: 'Optimised for SEO, AEO and GEO', rewrite: 'Rewritten', restore: 'Earlier version restored' };
 const fmt = (s: string) => (s ? new Date(s.replace(' ', 'T') + (s.endsWith('Z') ? '' : 'Z')).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }) + ' IST' : '');
 
 export default function DraftChanges({ draftId, stamp, canEdit, dirty, published, onChanged }: { draftId: number; stamp: string; canEdit: boolean; dirty: boolean; published: boolean; onChanged: () => void }) {
+  const isAdmin = useRole().role === 'admin';
   const [changes, setChanges] = useState<any[] | null>(null);
   const [open, setOpen] = useState<number | null>(null);
   const [running, setRunning] = useState(false);
@@ -43,7 +45,8 @@ export default function DraftChanges({ draftId, stamp, canEdit, dirty, published
   }, [running, draftId, onChanged]);
 
   async function optimise() {
-    if (!window.confirm('Optimise this blog for SEO, AEO and GEO?\n\nYour sentences and facts are kept; the dashboard adds what search and AI answers need (keyword in the title and opening, question headings with direct answers, FAQ, links to the service page, one call to action, meta description). It takes 3 to 6 minutes and about $2 to $4 of AI credit. The version before it stays available under Restore.')) return;
+    // The cost is shown to the admin alone.
+    if (!window.confirm(`Optimise this blog for SEO, AEO and GEO?\n\nYour sentences and facts are kept; the dashboard adds what search and AI answers need (keyword in the title and opening, question headings with direct answers, FAQ, links to the service page, one call to action, meta description). It takes 3 to 6 minutes${isAdmin ? ' and about $2 to $4 of AI credit' : ''}. The version before it stays available under Restore.`)) return;
     setBusy('optimise');
     setMsg(null);
     try {

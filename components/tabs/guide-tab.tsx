@@ -114,7 +114,8 @@ export default function GuideTab({ tabs, groups, onOpen }: { tabs: readonly Tab[
           <CardDescription>What each person does, in order. You are signed in as {me.role}.</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-4 md:grid-cols-2">
-          {GUIDES.map((g) => (
+          {/* The admin's steps name the paid tools and AI credits: shown to the admin alone. */}
+          {GUIDES.filter((g) => g.role !== 'Admin' || me.role === 'admin').map((g) => (
             <div key={g.role} className={`rounded-lg border p-3 ${g.role.toLowerCase() === me.role ? 'border-primary' : ''}`}>
               <div className="font-semibold">{g.role}</div>
               <div className="mb-2 text-xs text-muted-foreground">{g.who}</div>

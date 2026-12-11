@@ -305,6 +305,8 @@ function StrategyProgress({ id, approved, active = true }: { id: number; approve
             )}
           </>
         )}
+        {/* The cost comes only to the admin (the server leaves it out for everyone else). */}
+        {d.cost && (
         <div className="rounded-lg border p-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <span className="font-medium">Estimated AI (API) cost for the 30 days</span>
@@ -322,6 +324,7 @@ function StrategyProgress({ id, approved, active = true }: { id: number; approve
             {d.cost.basis === 'measured' ? 'Based on what similar work actually cost on this account in the last 60 days.' : 'Lines marked (default) use typical costs until the dashboard has measured your own; the estimate gets more accurate after the first blogs. Fact checking can cost more for blogs that need many correction rounds.'}
           </div>
         </div>
+        )}
       </CardContent>
     </Card>
   );
@@ -751,7 +754,7 @@ export function StrategyView({ s, onChanged, active = true }: { s: any; onChange
 
         {updateResult && (
           <div className="space-y-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm">
-            <div className="font-semibold">{updateResult.changes.length ? 'Strategy updated' : 'No changes needed'} (AI cost {usd(updateResult.cost || 0)})</div>
+            <div className="font-semibold">{updateResult.changes.length ? 'Strategy updated' : 'No changes needed'}{typeof updateResult.cost === 'number' ? ` (AI cost ${usd(updateResult.cost)})` : ''}</div>
             <ul className="ml-5 list-disc">
               {[...updateResult.changes, ...updateResult.notes].map((c: string) => <li key={c}>{c}</li>)}
             </ul>

@@ -73,4 +73,8 @@ STYLE
 - Be concise. Use short paragraphs and bullet points. Report numbers exactly as the tools return them and say which tool they came from. If a data source is not connected or errors, say so plainly.
 - After finishing a task, suggest one to three useful next steps when they genuinely help.`;
 
+// Added for everyone but the admin: costs and the paid tools behind the dashboard are the admin's alone.
+export const NOT_ADMIN_NOTE = `
 
+COSTS ARE FOR THE ADMIN ONLY
+The person asking is not the admin. Never tell them a money figure (AI credits, balance, spend, the cost of a step, a blog, a strategy or a tool) or which paid tools, subscriptions or AI services the dashboard runs on and what they cost. When a step is paid, say only that it is a paid step. If they ask about costs, credits or tools, say that only the admin can see them.`;

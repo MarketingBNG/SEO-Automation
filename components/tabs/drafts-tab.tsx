@@ -1077,6 +1077,7 @@ function PublishProgress({ pub, secs }: { pub: any; secs: number }) {
 // Checks the open issues again against the current article (after a manual fix), with the whole blog
 // and a topic brief as context. Resolved issues are cleared; with none left the draft is ready for review.
 function RecheckIssues({ id, count, onDone, compact = false, fixBlocked = '' }: { id: number; count: number; onDone: (fixed: boolean) => void; compact?: boolean; fixBlocked?: string }) {
+  const isAdmin = useRole().role === 'admin'; // costs are shown to the admin alone
   const [busy, setBusy] = useState<'' | 'check' | 'fix'>('');
   const [msg, setMsg] = useState<string | null>(null);
   async function run(fix: boolean) {
@@ -1111,7 +1112,7 @@ function RecheckIssues({ id, count, onDone, compact = false, fixBlocked = '' }: 
       <Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => run(false)}>
         {busy === 'check' && <Loader2 className="animate-spin" />}Only check
       </Button>
-      {(msg || !compact) && <span className="text-muted-foreground">{msg || '"Check and fix" reads the whole blog, fixes each open issue where it is and keeps the rest of the blog consistent, then checks again (about $1 to $2 of AI credit). "Only check" just re-checks (about $0.50).'}</span>}
+      {(msg || !compact) && <span className="text-muted-foreground">{msg || (isAdmin ? '"Check and fix" reads the whole blog, fixes each open issue where it is and keeps the rest of the blog consistent, then checks again (about $1 to $2 of AI credit). "Only check" just re-checks (about $0.50).' : '"Check and fix" reads the whole blog, fixes each open issue where it is and keeps the rest of the blog consistent, then checks again. "Only check" just re-checks.')}</span>}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 // Role rules: what each of the four roles may do, checked the same way proxy.ts checks requests.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionFor, can, canBlock, isPaidRead, type Role } from '../lib/permissions';
+import { actionFor, allows, can, canBlock, isPaidRead, roleAccess, type Role } from '../lib/permissions';
 
 const allowed = (role: Role, method: string, path: string) => {
   const a = actionFor(method, path);
@@ -14,8 +14,22 @@ test('only the admin changes settings and AI credits', () => {
     assert.equal(allowed(r, 'POST', '/api/settings'), false, r);
     assert.equal(allowed(r, 'POST', '/api/ai-credits'), false, r);
   }
-  assert.equal(allowed('analyst', 'GET', '/api/ai-credits'), true, 'analyst sees credits');
   assert.equal(allowed('user', 'GET', '/api/ai-credits'), false);
+});
+
+test('costs and the paid tools: the admin alone, whatever the role access or grants say', () => {
+  assert.equal(allowed('admin', 'GET', '/api/ai-credits'), true);
+  assert.equal(allowed('admin', 'GET', '/api/seranking/test'), true);
+  for (const r of ['manager', 'analyst', 'tester', 'user'] as Role[]) {
+    assert.equal(allowed(r, 'GET', '/api/ai-credits'), false, r);
+    assert.equal(allowed(r, 'POST', '/api/ai-credits'), false, r);
+    for (const t of ['seranking', 'surfer', 'serphouse', 'zoho', 'bing', 'gsc', 'gbp', 'site']) assert.equal(allowed(r, 'GET', `/api/${t}/test`), false, `${r} ${t}`);
+  }
+  // An admin cannot open them to another role or person by mistake either.
+  const custom = roleAccess('manager', { manager: { actions: ['credits.view', 'credits.change', 'reports.view'], pages: ['settings'] } });
+  assert.deepEqual(custom.actions, ['reports.view']);
+  assert.equal(allows(custom, [{ key: 'credits.view', exp: null }], 'credits.view'), false);
+  assert.equal(allows(roleAccess('admin'), [], 'credits.view'), true);
 });
 
 test('strategy: admin and manager approve; users only view', () => {
@@ -151,12 +165,12 @@ test('only settings.change connects Zoho or Google Business Profile', () => {
   }
 });
 
-test('the Settings connection tests need settings.change for any method', () => {
+test('the Settings connection tests are admin only, for any method', () => {
   for (const name of ['serphouse', 'surfer', 'bing', 'site', 'zoho', 'gbp', 'seranking', 'gsc']) {
     for (const method of ['GET', 'POST']) {
       const path = `/api/${name}/test`;
-      assert.equal(actionFor(method, path), 'settings.change', `${method} ${path}`);
-      for (const r of ['manager', 'analyst', 'user'] as Role[]) assert.equal(allowed(r, method, path), false, `${r} ${method} ${path}`);
+      assert.equal(actionFor(method, path), method === 'GET' ? 'credits.view' : 'credits.change', `${method} ${path}`);
+      for (const r of ['manager', 'analyst', 'tester', 'user'] as Role[]) assert.equal(allowed(r, method, path), false, `${r} ${method} ${path}`);
     }
   }
   // The Meeting insights page checks Fireflies: a role that sees reports, not a plain user.

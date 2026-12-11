@@ -7,6 +7,8 @@ import { runningTimers } from '@/lib/jobTimer';
 
 export const runtime = 'nodejs';
 
+const noCost = (d: string | null) => (d ? d.replace(/\.?\s*AI cost \$[0-9.,]+/g, '') : d);
+
 // ?person=<email|automatic>&area=<area name>&q=<text>&limit=
 // Returns the rows plus the people and areas for the filter dropdowns.
 export async function GET(req: NextRequest) {
@@ -51,8 +53,10 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     admin,
     live,
-    rows: shown.map((r) => ({
+    rows: shown.filter((r) => admin || !/^ai[._]/.test(r.action)).map((r) => ({
       ...r,
+      // Costs are for the admin alone (a strategy update logs its AI cost).
+      details: admin ? r.details : noCost(r.details),
       area: areaOf(r.action),
       what: actionLabel(r.action),
       outcome: outcome(r.action),

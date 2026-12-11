@@ -16,7 +16,7 @@ import { AccessAdmin } from '@/components/shared/access-admin';
 const ROLE_TEXT: Record<Role, string> = {
   admin: 'Everything, including settings, AI credits and the team',
   manager: 'Sees reports, approves and edits strategy, publishes blogs, assigns tasks, blocks users and analysts (standard access; the admin can change it below)',
-  analyst: 'Sees and downloads reports, does content work, sees AI credits (standard access; the admin can change it below)',
+  analyst: 'Sees and downloads reports, does content work (standard access; the admin can change it below)',
   user: 'Sees the strategy, asks the assistant, does tasks assigned to them',
   tester: 'For 48 hours: everything except managing the team, then back to user automatically',
 };

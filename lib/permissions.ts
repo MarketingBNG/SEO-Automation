@@ -4,10 +4,11 @@
 //  admin    everything: settings, AI credits, team and roles, blocking anyone. Cannot be blocked.
 //  manager  sees reports (no download), approves and edits strategy, does content work, assigns
 //           manual tasks, blocks users and analysts.
-//  analyst  sees and downloads all reports, does all content work, sees AI credits (read only).
+//  analyst  sees and downloads all reports, does all content work.
 //           Cannot approve strategy, change settings or manage the team.
 //  user     sees the strategy, asks the assistant, and does the manual tasks assigned to them.
-//  tester   for 48 hours: everything an admin can do except managing the team (roles, blocking).
+//  tester   for 48 hours: everything an admin can do except managing the team (roles, blocking)
+//           and seeing costs and the paid tools.
 //           Then the person becomes a user again, unless the admin gives the role again.
 //
 // A blocked person can still look at the dashboard but cannot take any action.
@@ -45,10 +46,10 @@ export type Action =
 
 const CAN: Record<Role, Action[]> = {
   admin: ['settings.change', 'credits.view', 'credits.change', 'team.view', 'team.roles', 'reports.view', 'reports.download', 'strategy.approve', 'strategy.edit', 'content.work', 'website.change', 'manual.assign', 'manual.do', 'assistant.ask', 'blog.publish_now'],
-  manager: ['credits.view', 'team.view', 'reports.view', 'strategy.approve', 'strategy.edit', 'content.work', 'website.change', 'manual.assign', 'manual.do', 'assistant.ask', 'blog.publish_now'],
-  analyst: ['credits.view', 'reports.view', 'reports.download', 'content.work', 'website.change', 'manual.do', 'assistant.ask'],
+  manager: ['team.view', 'reports.view', 'strategy.approve', 'strategy.edit', 'content.work', 'website.change', 'manual.assign', 'manual.do', 'assistant.ask', 'blog.publish_now'],
+  analyst: ['reports.view', 'reports.download', 'content.work', 'website.change', 'manual.do', 'assistant.ask'],
   user: ['manual.do', 'assistant.ask'],
-  tester: ['settings.change', 'credits.view', 'credits.change', 'reports.view', 'reports.download', 'strategy.approve', 'strategy.edit', 'content.work', 'website.change', 'manual.assign', 'manual.do', 'assistant.ask', 'blog.publish_now'],
+  tester: ['settings.change', 'reports.view', 'reports.download', 'strategy.approve', 'strategy.edit', 'content.work', 'website.change', 'manual.assign', 'manual.do', 'assistant.ask', 'blog.publish_now'],
 };
 
 export const ACTIONS = Object.keys({
@@ -59,7 +60,7 @@ export const ACTIONS = Object.keys({
 // What each action means, for the access screens.
 export const ACTION_LABEL: Record<Action, string> = {
   'settings.change': 'Change settings and connections',
-  'credits.view': 'See AI credits',
+  'credits.view': 'See AI credits, costs and paid tools (admin only)',
   'credits.change': 'Change AI credits (balance, pause)',
   'team.view': 'Open Team & Roles, block users and analysts',
   'team.roles': 'Change roles and give access',
@@ -101,6 +102,11 @@ export type Access = { actions: Action[]; pages: string[] };
 export type Grant = { key: string; exp: number | null }; // key: an action, or 'page:<key>'; exp: ms
 export type RoleAccess = Partial<Record<Role, Access>>;
 
+// Costs (AI credits, spend, the cost of a strategy) and the paid tools the dashboard uses (Settings
+// connections) are for the admin alone: not open to any other role, by custom role access or by a
+// grant to one person.
+export const ADMIN_ONLY: Action[] = ['credits.view', 'credits.change'];
+
 export function defaultAccess(role: Role): Access {
   return { actions: [...CAN[role]], pages: ALL_PAGES.filter((p) => !HIDDEN_PAGES[role].includes(p)) };
 }
@@ -109,12 +115,13 @@ export function roleAccess(role: Role, custom?: RoleAccess | null): Access {
   if (role === 'admin') return defaultAccess('admin');
   const c = custom?.[role];
   if (!c) return defaultAccess(role);
-  return { actions: (c.actions || []).filter((a) => ACTIONS.includes(a)), pages: (c.pages || []).filter((p) => ALL_PAGES.includes(p)) };
+  return { actions: (c.actions || []).filter((a) => ACTIONS.includes(a) && !ADMIN_ONLY.includes(a)), pages: (c.pages || []).filter((p) => ALL_PAGES.includes(p)) };
 }
 
 const live = (g: Grant, now: number) => g.exp === null || g.exp > now;
 export function allows(access: Access | null | undefined, grants: Grant[] | null | undefined, key: string, now = Date.now()): boolean {
   const own = key.startsWith('page:') ? access?.pages.includes(key.slice(5)) : access?.actions.includes(key as Action);
+  if (ADMIN_ONLY.includes(key as Action)) return !!own;
   return !!own || !!grants?.some((g) => g.key === key && live(g, now));
 }
 
@@ -140,7 +147,8 @@ export function actionFor(method: string, path: string): Action | null {
   if (!write) {
     // The connection tests from Settings make live third-party calls and show account details
     // (before the reports rule, which would let /api/gsc/test and /api/seranking/test through).
-    if (/^\/api\/(serphouse|surfer|bing|site|zoho|gbp|seranking|gsc)\/test(\/|$)/.test(p)) return 'settings.change';
+    // Admin only: they show which paid tools are connected and the account behind each.
+    if (/^\/api\/(serphouse|surfer|bing|site|zoho|gbp|seranking|gsc)\/test(\/|$)/.test(p)) return 'credits.view';
     // The Meeting insights page checks its Fireflies connection (shows the connected name).
     if (/^\/api\/fireflies\/test(\/|$)/.test(p)) return 'reports.view';
     if (/^\/api\/performance\/download|^\/api\/audit\/[^/]+\/download/.test(p)) return 'reports.download';
@@ -209,6 +217,8 @@ export function actionFor(method: string, path: string): Action | null {
   if (/^\/api\/team/.test(p)) return 'team.view'; // finer checks (roles, who can be blocked) in the route
   // Training enrollment (admin and managers); the route enforces the finer rules (who may add/role/block).
   if (/^\/api\/training\/admin/.test(p)) return 'team.view';
+  // The connection tests are admin only (see the GET rule above).
+  if (/^\/api\/(serphouse|surfer|bing|site|zoho|gbp|seranking|gsc)\/test(\/|$)/.test(p)) return 'credits.change';
   if (/^\/api\/(settings|gsc|ga4|gbp|zoho|site\/test|fireflies|bing|surfer\/test|serphouse\/test|seranking\/test)/.test(p)) return 'settings.change';
   return 'content.work';
 }
@@ -235,7 +245,7 @@ export function isPaidRead(method: string, path: string, search: URLSearchParams
 export function deniedMessage(action: Action): string {
   const what: Record<Action, string> = {
     'settings.change': 'Only an admin can change settings.',
-    'credits.view': 'Your role cannot see AI credits.',
+    'credits.view': 'Only the admin can see costs, AI credits and the paid tools.',
     'credits.change': 'Only an admin can change AI credits.',
     'team.view': 'Only an admin or a manager can manage the team.',
     'team.roles': 'Only an admin can change roles.',

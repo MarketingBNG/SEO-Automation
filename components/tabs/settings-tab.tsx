@@ -528,13 +528,16 @@ export default function SettingsTab() {
     <fieldset disabled={!canChange} className="grid gap-10">
       {!canChange && (
         <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-          You can view settings and AI credits here. Only the admin can change them.
+          You can view settings here. Only the admin can change them.
         </div>
       )}
-      <AiCreditsCard />
+      {/* AI credits and the connected tools (with their accounts and costs) are for the admin alone;
+          the server refuses their data to everyone else too. */}
+      {isAdmin && <AiCreditsCard />}
       <Section title="Blog rules" description="Calls to action, keyword tracking and lessons learned.">
         <BlogRulesCard canChange={canChange} />
       </Section>
+      {isAdmin && (<>
 
       <Section title="Publishing" description="Where blogs go live.">
         <ConnCard
@@ -1173,6 +1176,7 @@ export default function SettingsTab() {
           )}
         </ConnCard>
       </Section>
+      </>)}
     </fieldset>
     </div>
   );

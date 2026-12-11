@@ -9,7 +9,7 @@ import { readFile } from '@/lib/storage';
 import { sqlNow } from '@/lib/time';
 import { API_TOOLS, getTool, missingNeed, validate, riskOf, serializeResult } from './tools';
 import { deniedMessage, ACTION_LABEL } from '@/lib/permissions';
-import { SYSTEM_PROMPT } from './prompt';
+import { NOT_ADMIN_NOTE, SYSTEM_PROMPT } from './prompt';
 
 const MODEL = process.env.ASSISTANT_MODEL || 'claude-opus-5-5';
 const MAX_STEPS = 30;
@@ -230,7 +230,7 @@ async function runLoop(conv, emit, signal, me) {
           thinking: { type: 'adaptive', display: 'updates' },
           output_config: { effort: 'high' },
           cache_control: { type: 'ephemeral' },
-          system: SYSTEM_PROMPT,
+          system: me?.role === 'admin' ? SYSTEM_PROMPT : SYSTEM_PROMPT + NOT_ADMIN_NOTE,
           tools: API_TOOLS,
           messages: await expandImages(conv.messages),
         },
