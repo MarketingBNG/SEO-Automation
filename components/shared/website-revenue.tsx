@@ -93,6 +93,22 @@ export function WebsiteRevenue() {
               </DataTable>
             </div>
 
+            {d.trafficSources?.length > 0 && (
+              <div className="space-y-1">
+                <div className="font-medium">Where these visitors came from (Google Analytics)</div>
+                <p className="text-xs text-muted-foreground">Organic Search is SEO: people who found the website on Google or Bing. Counts are clicks and bookings, by the visit they happened in.</p>
+                <DataTable head={['Came from', 'Calendly bookings', 'Number clicks', 'WhatsApp clicks', 'Form sends', 'Email clicks', 'Total']}>
+                  {d.trafficSources.map((s: any) => (
+                    <tr key={s.source} className={s.source === 'Organic Search' ? 'bg-emerald-500/10 font-medium' : ''}>
+                      <td className={TD}>{s.source === 'Organic Search' ? 'Organic Search (SEO)' : s.source}</td>
+                      <td className={TD_MUTED}>{num(s.calendly)}</td><td className={TD_MUTED}>{num(s.phone)}</td><td className={TD_MUTED}>{num(s.whatsapp)}</td>
+                      <td className={TD_MUTED}>{num(s.form)}</td><td className={TD_MUTED}>{d.emailClicksTracked ? num(s.email) : 'not tracked'}</td><td className={TD}>{num(s.total)}</td>
+                    </tr>
+                  ))}
+                </DataTable>
+              </div>
+            )}
+
             <div className="space-y-1">
               <div className="font-medium">By month</div>
               <DataTable head={['Month', 'Clicks (website)', 'Leads', 'Deals', 'Won', 'Revenue', 'Open pipeline']}>

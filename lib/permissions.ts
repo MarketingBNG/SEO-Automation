@@ -82,7 +82,7 @@ export const PAGES: { key: string; label: string }[] = [
   { key: 'strategy', label: 'Monthly Strategy' }, { key: 'calendar', label: 'Blog Calendar' }, { key: 'topics', label: 'Topics & News' },
   { key: 'keywords', label: 'Write a blog' }, { key: 'drafts', label: 'Drafts & Review' }, { key: 'audit', label: 'Check a blog' }, { key: 'renewal', label: 'Refresh a live blog' }, { key: 'training', label: 'Writing rules' },
   { key: 'sitecontent', label: 'Website Content' },
-  { key: 'overall', label: 'Overall Report' }, { key: 'seo', label: 'SEO' }, { key: 'aeo', label: 'AEO' }, { key: 'geo', label: 'GEO' }, { key: 'sxo', label: 'SXO' }, { key: 'meetings', label: 'Meeting insights' },
+  { key: 'revenue', label: 'Website Revenue' }, { key: 'overall', label: 'Overall Report' }, { key: 'seo', label: 'SEO' }, { key: 'aeo', label: 'AEO' }, { key: 'geo', label: 'GEO' }, { key: 'sxo', label: 'SXO' }, { key: 'meetings', label: 'Meeting insights' },
   { key: 'associates', label: 'Team Training' }, { key: 'team', label: 'Team & Roles' }, { key: 'activity', label: 'Activity Log' }, { key: 'learning', label: 'Learning' },
   { key: 'guide', label: 'Guide & map' },
   { key: 'settings', label: 'Settings' },
@@ -93,7 +93,7 @@ const HIDDEN_PAGES: Record<Role, string[]> = {
   manager: ['settings'],
   analyst: ['team', 'settings'],
   tester: ['team'],
-  user: ['sitecontent', 'keywords', 'topics', 'drafts', 'audit', 'renewal', 'overall', 'seo', 'aeo', 'geo', 'sxo', 'training', 'meetings', 'activity', 'learning', 'team', 'settings'],
+  user: ['sitecontent', 'keywords', 'topics', 'drafts', 'audit', 'renewal', 'revenue', 'overall', 'seo', 'aeo', 'geo', 'sxo', 'training', 'meetings', 'activity', 'learning', 'team', 'settings'],
 };
 
 // What a person can see and do: their role's access (the admin can change it per role), plus extra
@@ -154,7 +154,7 @@ export function actionFor(method: string, path: string): Action | null {
     if (/^\/api\/performance\/download|^\/api\/audit\/[^/]+\/download/.test(p)) return 'reports.download';
     // Keyword research (Write a blog) is a paid SE Ranking lookup: content work, like the tab it serves.
     if (/^\/api\/seranking\/research$/.test(p)) return 'content.work';
-    if (/^\/api\/(performance|ga4|gsc|seranking|clarity|blog-analytics|zoho\/leads|zoho\/pipeline|zoho\/business|zoho\/website-revenue)/.test(p)) return 'reports.view';
+    if (/^\/api\/(performance|ga4|gsc|seranking|clarity|blog-analytics|zoho\/leads|zoho\/pipeline|zoho\/business|zoho\/website-revenue|zoho\/status)/.test(p)) return 'reports.view';
     if (/^\/api\/(ai-credits|agent)/.test(p)) return 'credits.view';
     if (/^\/api\/training\/admin/.test(p)) return 'team.view';
     if (/^\/api\/team/.test(p)) return 'team.view';

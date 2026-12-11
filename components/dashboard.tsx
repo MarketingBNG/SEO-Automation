@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { signOut, useSession } from 'next-auth/react';
 import {
   Activity, BarChart3, Brain, BookOpen, Bot, BrainCircuit, CalendarClock, CalendarRange, FileSearch, FileText, Globe, GraduationCap, House, PanelsTopLeft, KeyRound, Lightbulb,
-  LogOut, MessageSquareQuote, RefreshCcw, RefreshCw, Search, Settings, Share2, ShieldCheck, Sparkles, Users, MousePointerClick,
+  CircleDollarSign, LogOut, MessageSquareQuote, RefreshCcw, RefreshCw, Search, Settings, Share2, ShieldCheck, Sparkles, Users, MousePointerClick,
 } from 'lucide-react';
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
@@ -44,6 +44,7 @@ const AssociateTrainingTab = dynamic(() => import('@/components/tabs/associate-t
 const LearningTab = dynamic(() => import('@/components/tabs/learning-tab'), { loading });
 const WebsiteContentTab = dynamic(() => import('@/components/tabs/website-content-tab'), { loading });
 const MeetingsTab = dynamic(() => import('@/components/tabs/meetings-tab'), { loading });
+const RevenueTab = dynamic(() => import('@/components/tabs/revenue-tab'), { loading });
 const ActivityTab = dynamic(() => import('@/components/tabs/activity-tab'), { loading });
 const SettingsTab = dynamic(() => import('@/components/tabs/settings-tab'), { loading });
 const TeamTab = dynamic(() => import('@/components/tabs/team-tab'), { loading });
@@ -72,6 +73,7 @@ const TABS = [
 
   { key: 'sitecontent', label: 'Website Content', icon: PanelsTopLeft, group: 'Website', hint: 'Pages and blog posts of the new website' },
 
+  { key: 'revenue', label: 'Website Revenue', icon: CircleDollarSign, group: 'Reports', hint: 'Revenue from the website: Calendly, calls, email, WhatsApp, forms; SEO; Zoho CRM' },
   { key: 'overall', label: 'Overall Report', icon: BarChart3, group: 'Reports', hint: 'All channels, month on month' },
   { key: 'seo', label: 'SEO', icon: Search, group: 'Reports', hint: 'Google rankings and clicks' },
   { key: 'aeo', label: 'AEO', icon: MessageSquareQuote, group: 'Reports', hint: 'Answer engines' },
@@ -408,6 +410,7 @@ export default function Dashboard() {
               {PERFORMANCE_VIEWS.includes(k) && <PerformanceTab view={k as 'overall' | 'seo' | 'aeo' | 'geo' | 'sxo'} onOpen={setTab} />}
               {k === 'training' && <TrainingTab />}
               {k === 'meetings' && <MeetingsTab />}
+              {k === 'revenue' && <RevenueTab />}
               {k === 'activity' && (
                 <>
                   {/* Time on dashboard: above the Activity Log, for the admin only (others who see the log do not). */}

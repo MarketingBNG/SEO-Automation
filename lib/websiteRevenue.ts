@@ -82,14 +82,17 @@ async function ga4Events(since: Date) {
   const names = CHANNELS.flatMap((c) => c.events);
   const filter = { filter: { fieldName: 'eventName', inListFilter: { values: names } } };
   const range = [{ startDate: since.toISOString().slice(0, 10), endDate: 'today' }];
-  const [byMonth, byPage] = await Promise.all([
+  const [byMonth, byPage, bySource] = await Promise.all([
     runReport({ dateRanges: range, dimensions: [{ name: 'eventName' }, { name: 'yearMonth' }], metrics: [{ name: 'eventCount' }], dimensionFilter: filter, limit: 500 }),
     runReport({ dateRanges: range, dimensions: [{ name: 'eventName' }, { name: 'pagePath' }], metrics: [{ name: 'eventCount' }], dimensionFilter: filter, orderBys: [{ metric: { metricName: 'eventCount' }, desc: true }], limit: 100 }),
+    // Where those visitors came from: Organic Search is SEO.
+    runReport({ dateRanges: range, dimensions: [{ name: 'eventName' }, { name: 'sessionDefaultChannelGroup' }], metrics: [{ name: 'eventCount' }], dimensionFilter: filter, limit: 500 }),
   ]);
   const rows = (j) => (j.rows || []).map((r) => ({ a: r.dimensionValues[0].value, b: r.dimensionValues[1].value, n: Number(r.metricValues[0].value || 0) }));
   return {
     byMonth: rows(byMonth).map((r) => ({ event: r.a, month: `${r.b.slice(0, 4)}-${r.b.slice(4, 6)}`, n: r.n })),
     byPage: rows(byPage).map((r) => ({ event: r.a, page: r.b, n: r.n })),
+    bySource: rows(bySource).map((r) => ({ event: r.a, source: r.b, n: r.n })),
   };
 }
 
@@ -184,6 +187,17 @@ export async function websiteRevenue({ months = 3, now = new Date() } = {}) {
     (topPages[c.key] ||= []).push({ page: p.page, n: p.n });
   }
   for (const k of Object.keys(topPages)) topPages[k] = topPages[k].slice(0, 10);
+  // Clicks and bookings by where the visitor came from (GA4 default channel group).
+  const srcMap = new Map();
+  for (const r of ga?.bySource || []) {
+    const c = CHANNELS.find((x) => x.events.includes(r.event));
+    if (!c) continue;
+    const row = srcMap.get(r.source) || { source: r.source, total: 0, ...Object.fromEntries(CHANNELS.map((x) => [x.key, 0])) };
+    row[c.key] += r.n;
+    row.total += r.n;
+    srcMap.set(r.source, row);
+  }
+  const trafficSources = [...srcMap.values()].sort((a, b) => b.total - a.total);
 
   return {
     since: since.toISOString().slice(0, 10),
@@ -193,6 +207,7 @@ export async function websiteRevenue({ months = 3, now = new Date() } = {}) {
     channels: channels.map(({ events, ...c }) => c),
     months: months_,
     topPages,
+    trafficSources,
     leads: leadList.sort((a, b) => String(b.created).localeCompare(String(a.created))),
     deals: dealList.sort((a, b) => b.amount - a.amount),
     sources: { leads: pick(leadValues), deals: pick(dealValues) },
