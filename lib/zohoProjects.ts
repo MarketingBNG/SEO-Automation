@@ -140,14 +140,36 @@ export async function logTime(email: string, projectId: string, day: string, hou
   return { ok: true, zohoLogId: log ? String(log.id_string || log.id) : null };
 }
 
-// Parse a stored UTC timestamp ("YYYY-MM-DD HH:MM:SS") into ms.
-const parseUtcMs = (s: any): number | null => {
-  const t = Date.parse(String(s || '').replace(' ', 'T') + 'Z');
-  return Number.isFinite(t) ? t : null;
-};
+// Change an existing time log in place (hours and note), for the backfill. Same date, task and billing.
+export async function updateLog(email: string, projectId: string, logId: string, day: string, hours: number, notes: string) {
+  const taskId = await generalTaskId(email, projectId);
+  await zoho(email, `/restapi/portal/${PORTAL}/projects/${projectId}/tasks/${taskId}/logs/${logId}/`, 'POST', {
+    date_format: 'MM-dd-yyyy',
+    date: toMMDDYYYY(day),
+    bill_status: 'Non Billable',
+    hours: toHHMM(hours),
+    notes,
+  });
+  return { ok: true };
+}
 
-// Log one person's hours for a day to their team's project General task. Hours = attendance span
-// (first watcher report to last). Runs once per day: if logged_at is already set, it does nothing.
+// Find the activity-watcher entry this app posted for a person's day, when its log id was not saved.
+// Read-only. Only a General-task entry with this app's note counts, so a person's own entries are
+// never picked up.
+export async function findWatcherLog(email: string, projectId: string, day: string): Promise<{ logId: string; hours: number } | null> {
+  const taskId = await generalTaskId(email, projectId);
+  const j = await zoho(email, `/restapi/portal/${PORTAL}/projects/${projectId}/tasks/${taskId}/logs/`, 'GET', { date: toMMDDYYYY(day), view_type: 'day', bill_status: 'All', index: '1', range: '100' });
+  const days: any[] = j?.timelogs?.date || [];
+  const logs: any[] = days.flatMap((d: any) => d?.tasklogs || []).concat(j?.tasklogs || []);
+  const ours = logs.filter((l: any) => /activity watcher/i.test(String(l?.notes || '')));
+  if (ours.length !== 1) return null; // none, or more than one: leave it to a person
+  const l = ours[0];
+  const [h, m] = String(l.hours || l.total_hours || '0:0').split(':').map(Number);
+  return { logId: String(l.id_string || l.id), hours: Math.round(((h || 0) + (m || 0) / 60) * 100) / 100 };
+}
+
+// Log one person's hours for a day to their team's project General task. Hours = Zoho People check-in
+// to check-out (lib/timesheetHours). Runs once per day: if logged_at is already set, it does nothing.
 // Returns a small result object (never throws for the expected "nothing to do" cases).
 export async function syncPersonDay(email: string, day: string = istDay()) {
   const who = email.toLowerCase();
@@ -159,12 +181,13 @@ export async function syncPersonDay(email: string, day: string = istDay()) {
   const att = await prisma.work_attendance.findUnique({ where: { email_day: { email: who, day } } });
   if (!att) return { email: who, ok: false, reason: `no attendance recorded on ${day}` };
   if (att.logged_at) return { email: who, ok: false, reason: 'already logged', zohoLogId: att.zoho_log_id };
-  const first = parseUtcMs(att.first_at);
-  const last = parseUtcMs(att.last_at);
-  const ms = first !== null && last !== null && last > first ? last - first : 0;
-  const hours = Math.round((ms / 3600000) * 100) / 100;
+  // Same rule as the hourly sync: Zoho People check-in to check-out, split in the note (lib/timesheetHours).
+  const { dayHoursFor } = await import('./timesheetHours');
+  const d = await dayHoursFor(who, day);
+  if ('wait' in d) return { email: who, ok: false, reason: d.wait };
+  const hours = d.hours;
   if (hours <= 0) return { email: who, ok: false, reason: 'zero hours' };
-  const res = await logTime(who, projectId, day, hours, `Attendance ${day} (recorded by the activity watcher)`);
+  const res = await logTime(who, projectId, day, hours, d.note);
   await prisma.work_attendance.update({ where: { email_day: { email: who, day } }, data: { logged_at: sqlNow(), zoho_log_id: res.zohoLogId || null } });
   return { email: who, ok: true, hours, projectId, zohoLogId: res.zohoLogId || null };
 }

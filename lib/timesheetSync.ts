@@ -8,12 +8,16 @@ import prismaClient from './prisma';
 import { sqlNow } from './time';
 import { istDay } from './topics';
 import { projectForTeam } from './zohoProjects';
+import { MAX_DAY_HOURS, type DayHours } from './timesheetHours';
 
 const prisma: any = prismaClient;
 
 export type SyncDeps = {
   // Posts `hours` for `day` to `projectId`'s General task; returns the Zoho log id; throws on timeout/error.
-  logTime: (email: string, projectId: string, day: string, hours: number) => Promise<{ zohoLogId: string | null }>;
+  logTime: (email: string, projectId: string, day: string, hours: number, notes?: string) => Promise<{ zohoLogId: string | null }>;
+  // The day's hours from Zoho People check-in/out, the watcher and Google Calendar (lib/timesheetHours).
+  // The live scheduler and cron always pass it. Without it (older tests) the watcher span is used, capped.
+  dayHours?: (email: string, day: string) => Promise<DayHours>;
 };
 
 const parseMs = (s: any): number | null => {
@@ -27,6 +31,8 @@ const spanHours = (a: any, b: any): number => {
   return Math.round((ms / 3600000) * 100) / 100;
 };
 
+const LOOKBACK_DAYS = 31;
+
 // Queue the person's PRIOR worked days (recorded work, not yet logged to Zoho). Skips today and days
 // with no recorded work. Captures the project mapping in effect now (the team's current project). Fast
 // and side-effect-light: it never calls Zoho, so SEB exit/desktop access do not depend on sync.
@@ -36,7 +42,10 @@ export async function enqueuePriorDays(email: string, today: string = istDay()):
   if (!member || member.role === 'admin') return { queued: 0, reason: 'not a tracked person' };
   const projectId = projectForTeam(member.team);
   if (!projectId) return { queued: 0, reason: `no Zoho project for team "${member.team || '(none)'}": set their team, or ZOHO_PROJECT_DEFAULT` };
-  const atts = await prisma.work_attendance.findMany({ where: { email: who, day: { lt: today }, logged_at: null } });
+  // The last LOOKBACK_DAYS only: a day waiting for its Zoho People record is re-checked each hour, so the
+  // window keeps that bounded.
+  const since = new Date(Date.parse(`${today}T00:00:00Z`) - LOOKBACK_DAYS * 86400000).toISOString().slice(0, 10);
+  const atts = await prisma.work_attendance.findMany({ where: { email: who, day: { lt: today, gte: since }, logged_at: null } });
   let queued = 0;
   for (const a of atts) {
     if (spanHours(a.first_at, a.last_at) <= 0) continue; // skip days with no recorded work
@@ -94,12 +103,30 @@ async function syncQueuedDay(r: any, deps: SyncDeps) {
   const att = await prisma.work_attendance.findUnique({ where });
   if (!att) return mark(r, 'skipped', 'no attendance recorded');
   if (att.logged_at) return mark(r, 'done', 'already logged', att.zoho_log_id); // idempotent: never re-post
-  const hours = spanHours(att.first_at, att.last_at);
+  if (spanHours(att.first_at, att.last_at) <= 0) return mark(r, 'skipped', 'no recorded work');
+
+  // The hours to post. Live: Zoho People check-in to check-out, split into watcher / online meetings /
+  // physical meetings. A day with no complete attendance record yet is skipped and re-queued next hour.
+  let hours: number;
+  let notes: string | undefined;
+  if (deps.dayHours) {
+    let d: DayHours;
+    try {
+      d = await deps.dayHours(r.email, r.day);
+    } catch (e: any) {
+      return mark(r, 'skipped', `attendance not readable yet: ${String(e?.message || e).slice(0, 150)}`);
+    }
+    if ('wait' in d) return mark(r, 'skipped', d.wait);
+    hours = d.hours;
+    notes = d.note;
+  } else {
+    hours = Math.min(spanHours(att.first_at, att.last_at), MAX_DAY_HOURS);
+  }
   if (hours <= 0) return mark(r, 'skipped', 'no recorded work');
 
   await prisma.timesheet_sync_queue.update({ where, data: { status: 'syncing', attempts: { increment: 1 }, updated_at: sqlNow() } });
   try {
-    const res = await deps.logTime(r.email, r.project_id, r.day, hours);
+    const res = await deps.logTime(r.email, r.project_id, r.day, hours, notes);
     await prisma.work_attendance.update({ where, data: { logged_at: sqlNow(), zoho_log_id: res.zohoLogId || null } });
     return mark(r, 'done', null, res.zohoLogId, hours);
   } catch (e: any) {

@@ -207,3 +207,23 @@ async function findPunch(email: string, day: string): Promise<{ zohoId: string }
 
 // The live deps for lib/attendance.checkIn. Tests pass a mock instead of this.
 export const liveDeps: PunchDeps = { punchIn, findPunch };
+
+// ---- Reading the day's attendance (check-in to check-out), for the timesheet ----
+
+import { windowFromReport, type AttendanceWindow } from './attendanceParse';
+export { windowFromReport, parseZohoTime, type AttendanceWindow } from './attendanceParse';
+
+// The person's Zoho People check-in to check-out for an IST day. Null when not connected or no complete
+// record yet; throws on an API error (the caller retries later).
+export async function attendanceWindow(email: string, day: string): Promise<AttendanceWindow | null> {
+  if (!(await isConnected(email))) return null;
+  const token = await accessToken(email);
+  const api = await peopleApiHost(email);
+  const url = new URL(`${api}/people/api/attendance/getUserReport`);
+  const params = { dateFormat: 'dd-MM-yyyy', sdate: toDDMMYYYY(day), edate: toDDMMYYYY(day), emailId: email.toLowerCase() };
+  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+  const res = await fetch(url.toString(), { signal: AbortSignal.timeout(15000), headers: { Authorization: `Zoho-oauthtoken ${token}` } });
+  const j: any = await res.json().catch(() => ({}));
+  if (!res.ok || zohoFailed(j)) throw new Error(`Zoho People attendance report failed: ${JSON.stringify(j).slice(0, 300)}`);
+  return windowFromReport(j, day);
+}

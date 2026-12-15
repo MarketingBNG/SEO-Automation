@@ -1,0 +1,140 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+process.env.DATABASE_URL ||= 'postgresql://unused@localhost/unused';
+/* eslint-disable @typescript-eslint/no-require-imports */
+const { splitDay, busyWithin } = require('../lib/timesheetHours') as typeof import('../lib/timesheetHours');
+const { windowFromReport, parseZohoTime } = require('../lib/attendanceParse') as typeof import('../lib/attendanceParse');
+
+// IST wall-clock time on 2026-12-14 as epoch ms.
+const ist = (hhmm: string) => Date.parse(`2026-12-14T${hhmm}:00+05:30`);
+const H = 3600000;
+
+test('the 23h bug: a laptop left on all night logs only check-in to check-out', () => {
+  // Watcher saw 23h of pings but only 6h of real activity; Zoho People says 09:30-18:30.
+  const d = splitDay({ attendance: { start: ist('09:30'), end: ist('18:30') }, activeMs: 6 * H, busy: [] });
+  assert.ok(!('wait' in d));
+  if ('wait' in d) return;
+  assert.equal(d.hours, 9);
+  assert.deepEqual([d.watcherH, d.meetingH, d.physicalH], [6, 0, 3]);
+});
+
+test('watcher active time is capped at the attendance window', () => {
+  const d: any = splitDay({ attendance: { start: ist('10:00'), end: ist('14:00') }, activeMs: 20 * H, busy: null });
+  assert.deepEqual([d.hours, d.watcherH, d.meetingH, d.physicalH], [4, 4, null, 0]);
+});
+
+test('calendar meetings fill the gap, then physical meetings take the rest', () => {
+  const busy = [
+    { start: ist('11:00'), end: ist('12:00') },
+    { start: ist('11:30'), end: ist('12:30') }, // overlaps: counted once
+    { start: ist('08:00'), end: ist('09:30') }, // before check-in: only 09:00-09:30 counts
+    { start: ist('20:00'), end: ist('21:00') }, // after check-out: ignored
+  ];
+  const d: any = splitDay({ attendance: { start: ist('09:00'), end: ist('18:00') }, activeMs: 5 * H, busy });
+  assert.deepEqual([d.hours, d.watcherH, d.meetingH, d.physicalH], [9, 5, 2, 2]);
+  assert.match(d.note, /09:00-18:00 IST/);
+  assert.doesNotMatch(d.note, /title|summary/i);
+});
+
+test('meetings never push the total over the attendance window', () => {
+  const d: any = splitDay({ attendance: { start: ist('09:00'), end: ist('17:00') }, activeMs: 7 * H, busy: [{ start: ist('09:00'), end: ist('17:00') }] });
+  assert.deepEqual([d.hours, d.watcherH, d.meetingH, d.physicalH], [8, 7, 1, 0]);
+});
+
+test('no Zoho People record, or an impossible one, waits instead of guessing', () => {
+  assert.ok('wait' in splitDay({ attendance: null, activeMs: 8 * H, busy: [] }));
+  assert.ok('wait' in splitDay({ attendance: { start: ist('09:00'), end: ist('09:00') }, activeMs: 0, busy: [] }));
+  assert.ok('wait' in splitDay({ attendance: { start: Date.parse('2026-12-14T00:30:00+05:30'), end: Date.parse('2026-12-14T23:30:00+05:30') }, activeMs: 0, busy: [] }));
+});
+
+test('busyWithin merges overlaps and clips to the window', () => {
+  assert.equal(busyWithin([{ start: 0, end: 10 }, { start: 5, end: 15 }, { start: 20, end: 30 }], 2, 25), 13 + 5);
+  assert.equal(busyWithin([], 0, 100), 0);
+});
+
+test('Zoho People report: check-in/out read from the common shapes', () => {
+  const day = '2026-12-14';
+  assert.deepEqual(windowFromReport({ result: { '2026-12-14': { firstIn: '14-12-2026 09:30:00', lastOut: '14-12-2026 18:45:00' } } }, day), { start: ist('09:30'), end: ist('18:45') });
+  assert.deepEqual(windowFromReport({ result: [{ FirstIn: '09:30 AM', LastOut: '06:45 PM' }] }, day), { start: ist('09:30'), end: ist('18:45') });
+  assert.deepEqual(windowFromReport({ response: { result: [{ first_in: '14-12-2026 10:00', TotalHours: '07:30' }] } }, day), { start: ist('10:00'), end: ist('17:30') });
+  assert.equal(windowFromReport({ result: { '2026-12-14': { firstIn: '14-12-2026 09:30:00', lastOut: '-' } } }, day), null, 'not checked out yet');
+  assert.equal(windowFromReport({ result: {} }, day), null);
+  assert.equal(parseZohoTime('12:15 AM', day), ist('00:15'));
+});
+
+// ---- Database-backed: the live sync path (mock Zoho; no live write) ----
+const db = Boolean(process.env.DATABASE_URL) && !process.env.DATABASE_URL!.includes('unused');
+
+async function dbSetup() {
+  const prisma = require('../lib/prisma').default;
+  for (const t of ['timesheet_sync_queue', 'work_attendance', 'work_activity', 'team_members']) await prisma.$executeRawUnsafe(`DELETE FROM ${t}`).catch(() => {});
+  return prisma;
+}
+
+test('idle watcher pings do not stretch the day; real activity does', { skip: !db }, async () => {
+  const prisma = await dbSetup();
+  const { reportActivity } = require('../lib/worklog') as typeof import('../lib/worklog');
+  await reportActivity('idle@x.com', []);
+  await reportActivity('idle@x.com', [{ app: 'Chrome', ms: 0 }]);
+  assert.equal(await prisma.work_attendance.count({ where: { email: 'idle@x.com' } }), 0, 'no activity: no attendance row');
+  await reportActivity('idle@x.com', [{ app: 'Chrome', ms: 60000 }]);
+  assert.equal(await prisma.work_attendance.count({ where: { email: 'idle@x.com' } }), 1);
+});
+
+test('sync posts Zoho People hours with the split note; a day without check-out waits and is retried', { skip: !db }, async () => {
+  const prisma = await dbSetup();
+  const { enqueuePriorDays, processQueue } = require('../lib/timesheetSync') as typeof import('../lib/timesheetSync');
+  await prisma.team_members.create({ data: { email: 'w@x.com', name: 'W', role: 'user', team: 'marketing', blocked: false } });
+  // The watcher span is 23h (laptop left on), Zoho People says 9h.
+  await prisma.work_attendance.create({ data: { email: 'w@x.com', day: '2026-12-14', first_at: '2026-12-13 19:00:00', last_at: '2026-12-14 18:00:00' } });
+  const calls: any[] = [];
+  let checkedOut = false;
+  const deps = {
+    logTime: async (email: string, projectId: string, day: string, hours: number, notes?: string) => { calls.push({ day, hours, notes }); return { zohoLogId: 'z1' }; },
+    dayHours: async () => (checkedOut ? splitDay({ attendance: { start: ist('09:30'), end: ist('18:30') }, activeMs: 6 * H, busy: [{ start: ist('15:00'), end: ist('16:00') }] }) : splitDay({ attendance: null, activeMs: 6 * H, busy: null })),
+  };
+  await enqueuePriorDays('w@x.com', '2026-12-15');
+  const first = await processQueue(deps);
+  assert.equal(first[0].status, 'skipped');
+  assert.equal(calls.length, 0, 'nothing posted before check-out');
+  checkedOut = true;
+  await enqueuePriorDays('w@x.com', '2026-12-15'); // next hour
+  const second = await processQueue(deps);
+  assert.equal(second[0].status, 'done');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].hours, 9, 'Zoho People hours, not the 23h span');
+  assert.match(calls[0].notes, /activity watcher 6h, online meetings 1h, physical meetings 2h/);
+  await enqueuePriorDays('w@x.com', '2026-12-15');
+  await processQueue(deps);
+  assert.equal(calls.length, 1, 'never posted twice');
+});
+
+test('backfill: dry run shows old vs new hours and writes nothing; apply updates the same Zoho entry once', { skip: !db }, async () => {
+  const prisma = await dbSetup();
+  const { backfill } = require('../lib/timesheetBackfill') as typeof import('../lib/timesheetBackfill');
+  await prisma.team_members.create({ data: { email: 'b@x.com', name: 'B', role: 'user', team: 'marketing', blocked: false } });
+  // Posted with the old rule: 23h span, log id saved.
+  await prisma.work_attendance.create({ data: { email: 'b@x.com', day: '2026-12-10', first_at: '2026-12-09 19:00:00', last_at: '2026-12-10 18:00:00', logged_at: '2026-12-11 01:00:00', zoho_log_id: 'L1' } });
+  // Posted, but no Zoho People record for the day: waits.
+  await prisma.work_attendance.create({ data: { email: 'b@x.com', day: '2026-12-11', first_at: '2026-12-10 19:00:00', last_at: '2026-12-11 18:00:00', logged_at: '2026-12-12 01:00:00', zoho_log_id: 'L2' } });
+  // Posted, log id not saved: found by lookup.
+  await prisma.work_attendance.create({ data: { email: 'b@x.com', day: '2026-12-12', first_at: '2026-12-11 19:00:00', last_at: '2026-12-12 18:00:00', logged_at: '2026-12-13 01:00:00' } });
+  const updates: any[] = [];
+  const deps = {
+    dayHours: async (_e: string, day: string) => (day === '2026-12-11' ? splitDay({ attendance: null, activeMs: 0, busy: null }) : splitDay({ attendance: { start: ist('09:30'), end: ist('18:30') }, activeMs: 6 * H, busy: [{ start: ist('15:00'), end: ist('16:00') }] })),
+    findLog: async () => ({ logId: 'L3', hours: 23 }),
+    updateLog: async (...a: any[]) => { updates.push(a); return {}; },
+  };
+  const dry = await backfill({ from: '2026-12-01', to: '2026-12-15' }, deps);
+  assert.deepEqual(dry.summary, { change: 2, wait: 1 });
+  assert.equal(updates.length, 0, 'dry run writes nothing');
+  const r10 = dry.rows.find((r) => r.day === '2026-12-10')!;
+  assert.deepEqual([r10.oldHours, r10.newHours, r10.watcherH, r10.meetingH, r10.physicalH], [23, 9, 6, 1, 2]);
+  const applied = await backfill({ from: '2026-12-01', to: '2026-12-15', apply: true }, deps);
+  assert.deepEqual(applied.summary, { updated: 2, wait: 1 });
+  assert.deepEqual(updates.map((u) => [u[2], u[3], u[4]]).sort(), [['L1', '2026-12-10', 9], ['L3', '2026-12-12', 9]]);
+  assert.match(updates[0][5], /\(corrected\)$/);
+  const att = await prisma.work_attendance.findUnique({ where: { email_day: { email: 'b@x.com', day: '2026-12-12' } } });
+  assert.equal(att.zoho_log_id, 'L3', 'found log id saved');
+});

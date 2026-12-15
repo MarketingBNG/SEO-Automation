@@ -18,11 +18,6 @@ export async function reportActivity(email: string, apps: { app?: string; ms?: n
   const who = email.toLowerCase();
   const day = istDay();
   const now = sqlNow();
-  await prisma.work_attendance.upsert({
-    where: { email_day: { email: who, day } },
-    create: { email: who, day, first_at: now, last_at: now },
-    update: { last_at: now },
-  });
   // All the apps in one transaction (one round trip batch, not up to 50 one after another). Same app
   // twice in one report is merged first, so the batch never updates one row twice.
   const byApp = new Map<string, number>();
@@ -31,7 +26,15 @@ export async function reportActivity(email: string, apps: { app?: string; ms?: n
     const ms = Math.max(0, Math.min(Math.round(Number(a?.ms) || 0), 3600000));
     if (ms) byApp.set(app, Math.min(3600000, (byApp.get(app) || 0) + ms));
   }
-  if (byApp.size) {
+  // A report with no active time (laptop idle, locked or left on overnight) does not move the day's
+  // span: only real activity does. Before this, idle pings stretched a day to 22-23 hours.
+  if (!byApp.size) return { ok: true };
+  await prisma.work_attendance.upsert({
+    where: { email_day: { email: who, day } },
+    create: { email: who, day, first_at: now, last_at: now },
+    update: { last_at: now },
+  });
+  {
     await prisma.$transaction(
       [...byApp].map(([app, ms]) =>
         prisma.work_activity.upsert({

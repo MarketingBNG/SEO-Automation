@@ -5,6 +5,8 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 affects most: writer, fact-check, ops, seo, publisher, social.
 
 ## 2026-12-15
+- (ops) Timesheet auto-fill fix: days were logged as 22-23 hours because every activity watcher ping, even with no activity (laptop idle, locked or left on overnight), pushed the end of the day forward. Idle pings no longer count, and each day's Zoho Projects entry is now the person's Zoho People check-in to check-out, never more. The note splits it into activity watcher time, online meetings (Google Calendar) and physical meetings (the rest), hours only. A day with no Zoho People check-out yet waits and is retried every hour (last 31 days). Days already posted are not changed.
+- (ops) Timesheet backfill for the admin (POST /api/zoho-projects/backfill): a dry run lists each person's posted days with old and corrected hours (watcher, online meetings, physical meetings; hours only), and apply updates that same Zoho entry in place. Nothing is deleted or added; days without a Zoho People record are left as they are.
 - (ops) New Google Calendar connection on the dashboard, next to Zoho People and Zoho Projects, for each person: it shows only Connected or Not connected. It reads busy times only (free/busy access), so no meeting title, attendee or detail reaches the dashboard or is shown to anyone.
 
 ## 2026-12-11
