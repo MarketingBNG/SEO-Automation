@@ -100,7 +100,7 @@ async function tick() {
     const { timesheetTick } = await import('./timesheetSync');
     const { logTime } = await import('./zohoProjects');
     const { dayHoursFor } = await import('./timesheetHours');
-    // Hours = Zoho People check-in to check-out (watcher, Google Calendar and physical meetings in the note).
+    // Hours: watcher day + outside meetings when 5-9h; otherwise balanced from Zoho People (lib/timesheetHours).
     void timesheetTick({
       logTime: async (email, projectId, day, hours, notes) => ({ zohoLogId: ((await logTime(email, projectId, day, hours, notes)) as any)?.zohoLogId || null }),
       dayHours: dayHoursFor,

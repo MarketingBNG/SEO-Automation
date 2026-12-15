@@ -1,7 +1,7 @@
-// Correct the timesheet entries already posted with the old rule (first to last watcher ping, which gave
-// 22-23 hour days). For each posted day it works out the hours with the current rule (lib/timesheetHours:
-// Zoho People check-in to check-out, split into watcher / online meetings / physical meetings) and, when
-// asked to apply, changes that same Zoho entry in place: hours and note. Nothing is deleted or added.
+// Correct timesheet entries already posted. For each posted day it works out the hours with the current
+// rule (lib/timesheetHours: watcher day plus outside meetings when 5-9h, otherwise balanced from Zoho People
+// check-in/out, watcher, calendar and physical meetings) and, when asked to apply, changes that same Zoho
+// entry in place: hours and note. Nothing is deleted or added.
 //
 // Admin only (the route checks). A dry run reads Zoho People, Google Calendar (busy times only) and the
 // Zoho Projects entry, and writes nothing. Output is hours only: no meeting or calendar detail.
@@ -12,7 +12,7 @@ import type { DayHours } from './timesheetHours';
 const prisma: any = prismaClient;
 
 export type BackfillDeps = {
-  dayHours: (email: string, day: string) => Promise<DayHours>;
+  dayHours: (email: string, day: string, att: { first_at: any; last_at: any }) => Promise<DayHours>;
   findLog: (email: string, projectId: string, day: string) => Promise<{ logId: string; hours: number } | null>;
   updateLog: (email: string, projectId: string, logId: string, day: string, hours: number, notes: string) => Promise<unknown>;
 };
@@ -52,7 +52,7 @@ export async function backfill(opts: { from: string; to: string; email?: string;
       const member = await prisma.team_members.findUnique({ where: { email: att.email }, select: { team: true } });
       const projectId = q?.project_id || projectForTeam(member?.team);
       if (!projectId) { row.reason = 'no Zoho project for this person'; rows.push(row); continue; }
-      const d = await deps.dayHours(att.email, att.day);
+      const d = await deps.dayHours(att.email, att.day, att);
       if ('wait' in d) { row.status = 'wait'; row.reason = d.wait; rows.push(row); continue; }
       Object.assign(row, { newHours: d.hours, watcherH: d.watcherH, meetingH: d.meetingH, physicalH: d.physicalH });
       let logId: string | null = att.zoho_log_id || q?.zoho_log_id || null;

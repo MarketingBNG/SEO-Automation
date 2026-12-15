@@ -168,8 +168,7 @@ export async function findWatcherLog(email: string, projectId: string, day: stri
   return { logId: String(l.id_string || l.id), hours: Math.round(((h || 0) + (m || 0) / 60) * 100) / 100 };
 }
 
-// Log one person's hours for a day to their team's project General task. Hours = Zoho People check-in
-// to check-out (lib/timesheetHours). Runs once per day: if logged_at is already set, it does nothing.
+// Log one person's hours for a day to their team's project General task (rule: lib/timesheetHours). Runs once per day: if logged_at is already set, it does nothing.
 // Returns a small result object (never throws for the expected "nothing to do" cases).
 export async function syncPersonDay(email: string, day: string = istDay()) {
   const who = email.toLowerCase();
@@ -181,9 +180,9 @@ export async function syncPersonDay(email: string, day: string = istDay()) {
   const att = await prisma.work_attendance.findUnique({ where: { email_day: { email: who, day } } });
   if (!att) return { email: who, ok: false, reason: `no attendance recorded on ${day}` };
   if (att.logged_at) return { email: who, ok: false, reason: 'already logged', zohoLogId: att.zoho_log_id };
-  // Same rule as the hourly sync: Zoho People check-in to check-out, split in the note (lib/timesheetHours).
+  // Same rule as the hourly sync (lib/timesheetHours).
   const { dayHoursFor } = await import('./timesheetHours');
-  const d = await dayHoursFor(who, day);
+  const d = await dayHoursFor(who, day, att);
   if ('wait' in d) return { email: who, ok: false, reason: d.wait };
   const hours = d.hours;
   if (hours <= 0) return { email: who, ok: false, reason: 'zero hours' };

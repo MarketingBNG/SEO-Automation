@@ -1,23 +1,31 @@
-// How many hours a person's day gets on the Zoho Projects timesheet, and what they were spent on.
+// How many hours a person's day gets on the Zoho Projects timesheet.
 //
-//   1. Zoho People check-in to check-out sets the length of the day. Nothing is logged above it.
-//   2. Activity watcher active time counts inside that, up to the day's length.
-//   3. Google Calendar busy time inside check-in to check-out counts as online meetings (busy blocks only,
-//      no meeting details), up to what the watcher did not already cover.
+// Normal flow (unchanged): the activity watcher's day, first to last report, PLUS Google Calendar meeting
+// time outside it (busy blocks only, no details; a meeting inside the laptop time is not counted twice).
+// If that total is between NORMAL_MIN and NORMAL_MAX hours, it is logged as it is.
+//
+// Abnormal day (under NORMAL_MIN or over NORMAL_MAX, e.g. 22-23h from a laptop left on overnight): it is
+// balanced from Zoho People instead:
+//   1. Zoho People check-in to check-out sets the length of the day.
+//   2. Activity watcher active time counts inside that.
+//   3. Google Calendar busy time inside check-in to check-out counts as online meetings.
 //   4. Whatever is left is physical meetings.
-// The total logged is the check-in to check-out time; the split goes in the entry's note as hours only.
-// With no complete Zoho People record for the day (not connected, not checked out) the day waits.
+// With no complete Zoho People record for an abnormal day (not connected, not checked out) it waits.
 import type { Interval } from './googleCalendar';
 
 // A Zoho People day longer than this is treated as a wrong record (forgotten check-out) and waits.
 export const MAX_DAY_HOURS = 16;
+
+// The normal range for a day (watcher span plus outside meetings), inclusive.
+export const NORMAL_MIN = 5;
+export const NORMAL_MAX = 9;
 
 export type DayInputs = {
   attendance: { start: number; end: number } | null; // Zoho People check-in / check-out (epoch ms)
   activeMs: number; // activity watcher active time for the day
   busy: Interval[] | null; // Google Calendar busy blocks; null = calendar not connected
 };
-export type DayHours = { hours: number; watcherH: number; meetingH: number | null; physicalH: number; note: string } | { wait: string };
+export type DayHours = { hours: number; watcherH: number; meetingH: number | null; physicalH: number; note: string; mode?: 'normal' | 'balanced' } | { wait: string };
 
 const r2 = (ms: number) => Math.round((ms / 3600000) * 100) / 100;
 const hhmm = (ms: number) => new Date(ms + 5.5 * 3600000).toISOString().slice(11, 16);
@@ -62,22 +70,60 @@ export function splitDay(i: DayInputs): DayHours {
   return { hours, watcherH, meetingH, physicalH, note };
 }
 
-// Live inputs for a person's IST day: Zoho People attendance, watcher active time, calendar busy blocks.
-export async function loadDayInputs(email: string, day: string): Promise<DayInputs> {
-  const who = email.toLowerCase();
-  const { attendanceWindow } = await import('./zohoPeople');
-  const attendance = await attendanceWindow(who, day);
-  const prisma: any = (await import('./prisma')).default;
-  const acts = await prisma.work_activity.findMany({ where: { email: who, day }, select: { active_ms: true } });
-  const activeMs = acts.reduce((s: number, a: any) => s + (a.active_ms || 0), 0);
-  let busy: Interval[] | null = null;
-  if (attendance) {
-    const { busyIntervals } = await import('./googleCalendar');
-    busy = await busyIntervals(who, attendance.start, attendance.end);
-  }
-  return { attendance, activeMs, busy };
+// Pure: the normal-flow total for a day: the watcher span plus calendar busy time outside it.
+export function normalDay(span: { start: number; end: number } | null, busy: Interval[] | null, dayStart: number, dayEnd: number) {
+  const spanMs = span && span.end > span.start ? span.end - span.start : 0;
+  const meetingsAll = busy ? busyWithin(busy, dayStart, dayEnd) : 0;
+  const meetingsInside = busy && span ? busyWithin(busy, span.start, span.end) : 0;
+  const outside = Math.max(0, meetingsAll - meetingsInside);
+  return { spanH: r2(spanMs), outsideH: r2(outside), hours: r2(spanMs + outside) };
 }
 
-export async function dayHoursFor(email: string, day: string): Promise<DayHours> {
-  return splitDay(await loadDayInputs(email, day));
+// Pure: the whole decision for a day. `attendance` is only needed when the day is abnormal.
+export function decideDay(i: {
+  span: { start: number; end: number } | null;
+  busyDay: Interval[] | null; // calendar busy blocks for the IST day; null = calendar not connected
+  dayStart: number;
+  dayEnd: number;
+  activeMs: number;
+  attendance?: { start: number; end: number } | null;
+}): DayHours | { needsAttendance: true; normalH: number } {
+  const n = normalDay(i.span, i.busyDay, i.dayStart, i.dayEnd);
+  if (n.hours >= NORMAL_MIN && n.hours <= NORMAL_MAX) {
+    const laptop = i.span ? `${hhmm(i.span.start)}-${hhmm(i.span.end)} IST` : '';
+    const note =
+      `Recorded by the activity watcher: laptop ${laptop} (${n.spanH}h)` +
+      (i.busyDay === null ? '' : `, online meetings outside laptop time ${n.outsideH}h`);
+    return { hours: n.hours, watcherH: n.spanH, meetingH: i.busyDay === null ? null : n.outsideH, physicalH: 0, note, mode: 'normal' };
+  }
+  if (i.attendance === undefined) return { needsAttendance: true, normalH: n.hours };
+  const d = splitDay({ attendance: i.attendance, activeMs: i.activeMs, busy: i.busyDay });
+  if ('wait' in d) return { wait: `${n.hours}h is outside ${NORMAL_MIN}-${NORMAL_MAX}h; ${d.wait}` };
+  return { ...d, note: `Balanced (watcher day was ${n.hours}h): ${d.note}`, mode: 'balanced' };
+}
+
+const parseUtc = (s: any): number | null => {
+  const t = Date.parse(String(s || '').replace(' ', 'T') + 'Z');
+  return Number.isFinite(t) ? t : null;
+};
+
+// Live: the day's hours for a person. att = the work_attendance row (first_at / last_at, UTC text).
+export async function dayHoursFor(email: string, day: string, att: { first_at: any; last_at: any }): Promise<DayHours> {
+  const who = email.toLowerCase();
+  const a = parseUtc(att.first_at);
+  const b = parseUtc(att.last_at);
+  const span = a !== null && b !== null && b > a ? { start: a, end: b } : null;
+  const dayStart = Date.parse(`${day}T00:00:00+05:30`);
+  const dayEnd = dayStart + 86400000;
+  const { busyIntervals } = await import('./googleCalendar');
+  // A calendar that cannot be read counts as not connected (meetings unknown), not as a failed day.
+  const busyDay = await busyIntervals(who, dayStart, dayEnd).catch(() => null);
+  const prisma: any = (await import('./prisma')).default;
+  const acts = await prisma.work_activity.findMany({ where: { email: who, day }, select: { active_ms: true } });
+  const activeMs = acts.reduce((s: number, x: any) => s + (x.active_ms || 0), 0);
+  const first = decideDay({ span, busyDay, dayStart, dayEnd, activeMs });
+  if (!('needsAttendance' in first)) return first;
+  const { attendanceWindow } = await import('./zohoPeople');
+  const attendance = await attendanceWindow(who, day);
+  return decideDay({ span, busyDay, dayStart, dayEnd, activeMs, attendance }) as DayHours;
 }

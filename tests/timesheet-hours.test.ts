@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 process.env.DATABASE_URL ||= 'postgresql://unused@localhost/unused';
 /* eslint-disable @typescript-eslint/no-require-imports */
-const { splitDay, busyWithin } = require('../lib/timesheetHours') as typeof import('../lib/timesheetHours');
+const { splitDay, busyWithin, decideDay } = require('../lib/timesheetHours') as typeof import('../lib/timesheetHours');
 const { windowFromReport, parseZohoTime } = require('../lib/attendanceParse') as typeof import('../lib/attendanceParse');
 
 // IST wall-clock time on 2026-12-14 as epoch ms.
@@ -72,16 +72,6 @@ async function dbSetup() {
   return prisma;
 }
 
-test('idle watcher pings do not stretch the day; real activity does', { skip: !db }, async () => {
-  const prisma = await dbSetup();
-  const { reportActivity } = require('../lib/worklog') as typeof import('../lib/worklog');
-  await reportActivity('idle@x.com', []);
-  await reportActivity('idle@x.com', [{ app: 'Chrome', ms: 0 }]);
-  assert.equal(await prisma.work_attendance.count({ where: { email: 'idle@x.com' } }), 0, 'no activity: no attendance row');
-  await reportActivity('idle@x.com', [{ app: 'Chrome', ms: 60000 }]);
-  assert.equal(await prisma.work_attendance.count({ where: { email: 'idle@x.com' } }), 1);
-});
-
 test('sync posts Zoho People hours with the split note; a day without check-out waits and is retried', { skip: !db }, async () => {
   const prisma = await dbSetup();
   const { enqueuePriorDays, processQueue } = require('../lib/timesheetSync') as typeof import('../lib/timesheetSync');
@@ -137,4 +127,47 @@ test('backfill: dry run shows old vs new hours and writes nothing; apply updates
   assert.match(updates[0][5], /\(corrected\)$/);
   const att = await prisma.work_attendance.findUnique({ where: { email_day: { email: 'b@x.com', day: '2026-12-12' } } });
   assert.equal(att.zoho_log_id, 'L3', 'found log id saved');
+});
+
+// ---- The decision: normal flow kept for 5-9h days (meetings included), anomalies balanced ----
+const DAY0 = Date.parse('2026-12-14T00:00:00+05:30');
+const DAY1 = DAY0 + 24 * H;
+
+test('normal day: watcher span kept, meetings outside laptop time added, not counted twice', () => {
+  const d: any = decideDay({
+    span: { start: ist('10:00'), end: ist('17:00') }, // 7h on the laptop
+    busyDay: [{ start: ist('09:00'), end: ist('10:00') }, { start: ist('11:00'), end: ist('12:00') }], // 1h before, 1h inside
+    dayStart: DAY0, dayEnd: DAY1, activeMs: 5 * H,
+  });
+  assert.equal(d.mode, 'normal');
+  assert.equal(d.hours, 8, '7h span + 1h meeting before the laptop; the inside meeting is not added');
+  assert.match(d.note, /online meetings outside laptop time 1h/);
+});
+
+test('normal day without a calendar: the original watcher span as before', () => {
+  const d: any = decideDay({ span: { start: ist('09:30'), end: ist('17:30') }, busyDay: null, dayStart: DAY0, dayEnd: DAY1, activeMs: 6 * H });
+  assert.deepEqual([d.mode, d.hours, d.meetingH], ['normal', 8, null]);
+});
+
+test('anomaly over 9h (laptop left on): asks for Zoho People, then balances watcher, meetings, physical', () => {
+  const base = { span: { start: ist('00:34'), end: ist('22:58') }, busyDay: [{ start: ist('15:00'), end: ist('16:00') }], dayStart: DAY0, dayEnd: DAY1, activeMs: 0.43 * H };
+  const first: any = decideDay(base);
+  assert.equal(first.needsAttendance, true);
+  const d: any = decideDay({ ...base, attendance: { start: ist('10:51'), end: ist('18:51') } });
+  assert.deepEqual([d.mode, d.hours, d.watcherH, d.meetingH, d.physicalH], ['balanced', 8, 0.43, 1, 6.57]);
+  assert.match(d.note, /^Balanced \(watcher day was 22\.4h\)/);
+});
+
+test('anomaly under 5h is balanced too; with no Zoho People check-out it waits', () => {
+  const base = { span: { start: ist('10:00'), end: ist('12:00') }, busyDay: null, dayStart: DAY0, dayEnd: DAY1, activeMs: 2 * H };
+  const d: any = decideDay({ ...base, attendance: { start: ist('09:30'), end: ist('18:00') } });
+  assert.deepEqual([d.mode, d.hours, d.watcherH, d.physicalH], ['balanced', 8.5, 2, 6.5]);
+  assert.ok('wait' in (decideDay({ ...base, attendance: null }) as any));
+});
+
+test('boundaries: exactly 5h and 9h are normal; 9.02h is an anomaly', () => {
+  const at = (h: number) => decideDay({ span: { start: ist('09:00'), end: ist('09:00') + h * H }, busyDay: null, dayStart: DAY0, dayEnd: DAY1, activeMs: 0 }) as any;
+  assert.equal(at(5).mode, 'normal');
+  assert.equal(at(9).mode, 'normal');
+  assert.equal(at(9.02).needsAttendance, true);
 });

@@ -8,16 +8,16 @@ import prismaClient from './prisma';
 import { sqlNow } from './time';
 import { istDay } from './topics';
 import { projectForTeam } from './zohoProjects';
-import { MAX_DAY_HOURS, type DayHours } from './timesheetHours';
+import type { DayHours } from './timesheetHours';
 
 const prisma: any = prismaClient;
 
 export type SyncDeps = {
   // Posts `hours` for `day` to `projectId`'s General task; returns the Zoho log id; throws on timeout/error.
   logTime: (email: string, projectId: string, day: string, hours: number, notes?: string) => Promise<{ zohoLogId: string | null }>;
-  // The day's hours from Zoho People check-in/out, the watcher and Google Calendar (lib/timesheetHours).
-  // The live scheduler and cron always pass it. Without it (older tests) the watcher span is used, capped.
-  dayHours?: (email: string, day: string) => Promise<DayHours>;
+  // The day's hours (lib/timesheetHours): watcher span plus outside meetings when 5-9h, else balanced from
+  // Zoho People. The live scheduler and cron always pass it. Without it (older tests) the watcher span.
+  dayHours?: (email: string, day: string, att: { first_at: any; last_at: any }) => Promise<DayHours>;
 };
 
 const parseMs = (s: any): number | null => {
@@ -105,14 +105,14 @@ async function syncQueuedDay(r: any, deps: SyncDeps) {
   if (att.logged_at) return mark(r, 'done', 'already logged', att.zoho_log_id); // idempotent: never re-post
   if (spanHours(att.first_at, att.last_at) <= 0) return mark(r, 'skipped', 'no recorded work');
 
-  // The hours to post. Live: Zoho People check-in to check-out, split into watcher / online meetings /
-  // physical meetings. A day with no complete attendance record yet is skipped and re-queued next hour.
+  // The hours to post. Live: the normal watcher day plus outside meetings when it is 5-9h; otherwise balanced
+  // from Zoho People. An abnormal day with no Zoho People record yet is skipped and re-queued next hour.
   let hours: number;
   let notes: string | undefined;
   if (deps.dayHours) {
     let d: DayHours;
     try {
-      d = await deps.dayHours(r.email, r.day);
+      d = await deps.dayHours(r.email, r.day, att);
     } catch (e: any) {
       return mark(r, 'skipped', `attendance not readable yet: ${String(e?.message || e).slice(0, 150)}`);
     }
@@ -120,7 +120,7 @@ async function syncQueuedDay(r: any, deps: SyncDeps) {
     hours = d.hours;
     notes = d.note;
   } else {
-    hours = Math.min(spanHours(att.first_at, att.last_at), MAX_DAY_HOURS);
+    hours = spanHours(att.first_at, att.last_at);
   }
   if (hours <= 0) return mark(r, 'skipped', 'no recorded work');
 
