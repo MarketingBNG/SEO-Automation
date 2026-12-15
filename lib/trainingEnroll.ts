@@ -109,7 +109,7 @@ export async function removePerson(email: string, actor: string): Promise<{ remo
   await del('training_misses', () => prisma.training_misses.deleteMany({ where: { email: who } }));
   await del('training_remarks', () => prisma.training_remarks.deleteMany({ where: { email: who } }));
   await del('training_level_history', () => prisma.training_level_history.deleteMany({ where: { email: who } }));
-  await del('tokens', () => prisma.oauth_tokens.deleteMany({ where: { provider: { in: [`zoho_people:${who}`, `zoho_projects:${who}`] } } }));
+  await del('tokens', () => prisma.oauth_tokens.deleteMany({ where: { provider: { in: [`zoho_people:${who}`, `zoho_projects:${who}`, `google_calendar:${who}`] } } }));
   await activity.log('team.removed', { details: `${who}: removed from team/training (${removed.join(', ') || 'nothing found'})`, actor });
   return { removed };
 }

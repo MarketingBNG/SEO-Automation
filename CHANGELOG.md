@@ -4,6 +4,9 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 `main`. Format: `- (part) what changed and what it means for the work`, where the part is the one it
 affects most: writer, fact-check, ops, seo, publisher, social.
 
+## 2026-12-15
+- (ops) New Google Calendar connection on the dashboard, next to Zoho People and Zoho Projects, for each person: it shows only Connected or Not connected. It reads busy times only (free/busy access), so no meeting title, attendee or detail reaches the dashboard or is shown to anyone.
+
 ## 2026-12-11
 - (seo) Website Revenue: new "Leads that came in and how many were won" section: leads, how many became a deal, how many were won and the win rate, by channel and by month; the leads list shows each lead's deal and stage. Fix: deal amounts in rupees are now turned into US dollars with the deal's exchange rate (before, INR amounts were added as dollars), here and in Business results.
 - (seo) New Website Revenue page (Reports): the Zoho CRM connection with its status (admin: Connect / Reconnect), the revenue from the website by channel and month, a new table of where those visitors came from (Organic Search = SEO, Paid, Direct, Social, AI) and Business results by blog topic. Both reports moved here from Overall Report. Open to every role that sees reports; a role with custom page access gets it once the admin ticks it in Team & Roles.
