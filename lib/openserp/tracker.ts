@@ -65,7 +65,7 @@ export async function runTracking(
   }
 
   const region = (o.region || process.env.OPENSERP_TRACK_REGION || 'IN').toUpperCase();
-  const regionProxies = ([proxyFor()].filter((p): p is string => Boolean(p)));
+  const regionProxies = (await Promise.all([await proxyFor().catch(() => '')])).filter((p): p is string => Boolean(p));
   const maxRotateAttempts = Math.max(1, regionProxies.length);
   const date = new Date().toISOString().slice(0, 10);
   const done = new Set(

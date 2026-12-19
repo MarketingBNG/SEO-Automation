@@ -1,4 +1,5 @@
 import { guarded, cacheGet, cachePut, reportBlock, reportOk, EngineBlocked } from './guard';
+import { resolveProxyUrl, buildOpenSerpHeaders } from './webshareProxy';
 // Module 1: thin client for a self-hosted OpenSerp server (openserp/, github.com/karust/openserp).
 // No API key and no per-search billing. Set OPENSERP_URL (default http://127.0.0.1:7000) and, when the
 // server sits behind a proxy pool, OPENSERP_PROXY_URL (sent as a header, see openserp/docs/openapi.yaml).
@@ -40,11 +41,8 @@ const base = () => (process.env.OPENSERP_URL || 'http://127.0.0.1:7000').replace
 // Region tags. Bing localises results by the exit address, so a US search should leave from a US address and an India search from an
 // Indian one. OPENSERP_PROXY_US and OPENSERP_PROXY_IN each hold ONE proxy URL (no pool, no rotation, no failover to another address).
 // A region with no proxy set goes direct, which from an Indian network is the India view. A search with no region uses OPENSERP_PROXY_URL if set.
-export function proxyFor(region?: string): string | undefined {
-  const r = (region || '').toUpperCase();
-  if (r === 'US') return process.env.OPENSERP_PROXY_US || undefined;
-  if (r === 'IN') return process.env.OPENSERP_PROXY_IN || undefined;
-  return process.env.OPENSERP_PROXY_URL || undefined;
+export async function proxyFor(region?: string, engine?: string): Promise<string> {
+  return resolveProxyUrl(region, engine);
 }
 
 type SearchOpts = { limit?: number; lang?: string; region?: string; extract?: number; timeoutMs?: number; site?: string; fresh?: boolean };
@@ -62,8 +60,8 @@ export async function search(engine: Engine, text: string, o: SearchOpts = {}): 
   if (o.site) q.set('site', o.site);
   if (o.extract) q.set('extract', String(Math.min(5, o.extract)));
   const headers: Record<string, string> = {};
-  const proxy = proxyFor(o.region);
-  if (proxy) headers['X-Proxy-URL'] = proxy;
+  const proxy = await proxyFor(o.region);
+  if (proxy) Object.assign(headers, buildOpenSerpHeaders(proxy));
   try {
     return await guarded(engine, async () => {
       const res = await fetch(`${base()}/${engine}/search?${q}`, { headers, signal: AbortSignal.timeout(o.timeoutMs ?? 120000) });

@@ -99,7 +99,7 @@ export async function runCsvTrack(opts: CsvTrackOptions): Promise<CsvTrackResult
   const engineList: Engine[] = opts.engines?.length ? opts.engines : ['google', 'bing', 'duckduckgo'];
   const outPath = path.resolve(opts.outPath || path.join('out', 'rank_history.csv'));
   const delayMs = opts.delayMs ?? 3000;
-  const regionProxies = ([proxyFor(region)].filter((p): p is string => Boolean(p)));
+  const regionProxies = (await Promise.all([await proxyFor(region).catch(() => '')])).filter((p): p is string => Boolean(p));
   const maxRotateAttempts = Math.max(1, regionProxies.length);
   const rows: CsvRankRow[] = [];
 

@@ -15,7 +15,18 @@ async function publicIp(): Promise<string | null> {
 
 export async function getStats() {
   const day = new Date().toISOString().slice(0, 10);
-  const regions = Object.fromEntries(['US', 'IN'].map((r) => [r, proxyFor(r) ? 'proxy (address hidden)' : 'direct (this network)']));
+  const regions = Object.fromEntries(
+    await Promise.all(
+      (['US', 'IN'] as const).map(async (r) => {
+        try {
+          await proxyFor(r);
+          return [r, 'proxy (address hidden)'];
+        } catch {
+          return [r, 'direct (this network)'];
+        }
+      })
+    )
+  );
   const u = usage() as Record<string, { usedToday: number; cap: number; pausedUntil: string | null }>;
   const rows = history().filter((r) => r.date === day);
   const kws = readKeywords();
@@ -23,9 +34,9 @@ export async function getStats() {
     date: day,
     ips: {
       // Direct: the address of the machine that runs this app (OpenSerp itself may leave from another host or container network).
-      mode: Object.values(regions).some((v) => v.startsWith('proxy')) ? 'proxy' : 'direct',
+      mode: (Object.values(regions) as string[]).some((v) => v.startsWith('proxy')) ? 'proxy' : 'direct',
       regions,
-      inUse: 1 + Object.values(regions).filter((v) => v.startsWith('proxy')).length,
+      inUse: 1 + (Object.values(regions) as string[]).filter((v) => v.startsWith('proxy')).length,
       address: await publicIp(),
       note: 'One public egress address. Internal addresses are not counted: search engines only see the public one.',
     },
