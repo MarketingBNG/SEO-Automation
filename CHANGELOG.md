@@ -5,6 +5,7 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 affects most: writer, fact-check, ops, seo, publisher, social.
 
 ## 2026-12-19
+- (seo) SEO Lab now runs only the approved Monthly Strategy's priority keywords (about 15-30) instead of the full SE Ranking tracked list; each prompt's Keyword & SERP box shows the full SERP (top pages, People also ask, AI Overview, related searches, coverage source pages) as click-to-expand sections; the Site domain box is removed, rank is always checked for the connected site. No extra Google searches: the SERP detail reuses the rank check's cached result.
 - (seo) New SEO Lab page (Write section, admins only): one Build prompts button pulls the tracked keywords from SE Ranking, checks their Google rank with the in-house SERPHouse clone (OpenSerp), fetches coverage terms with the in-house Surfer clone, and builds one blog prompt per keyword, each with an AI priority (coverage) and a Keyword & SERP view; the full results table sits behind a SERP data button. A prompt notes when a keyword's SERP data is still incomplete. All searches run through a daily guard (Google capped, spaced out, 24h cache). Needs the OpenSerp container (OPENSERP_URL, default 127.0.0.1:7000) on the server.
 
 ## 2026-12-15

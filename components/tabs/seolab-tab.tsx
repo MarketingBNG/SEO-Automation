@@ -1,19 +1,25 @@
 'use client';
 
-// SEO Lab: run a keyword list (SE Ranking export, one keyword per line) through the in-house
-// SERPHouse clone (rank check) and Surfer clone (terms), then build a blog prompt per keyword.
+// SEO Lab: run the approved strategy's priority keywords (the same ~15-30 the blog pipeline works
+// on) through the in-house SERPHouse clone (rank + SERP) and Surfer clone (terms), then build a
+// blog prompt per keyword.
 // The clones are called as-is through /api/seolab/*; their caps and pacing are never touched.
 // The Google guard allows 40 searches a day, so big lists stop when the budget runs out and can
 // be continued the next day (already-fetched rows are kept on screen).
 import { useRef, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
 type RankRow = { keyword: string; engine: string; position: number | null; url: string | null; checked: number; error?: string };
+type SerpDetail = {
+  organic: { position: number; title: string; url: string; domain: string; snippet: string }[];
+  peopleAlsoAsk: { question: string; answer: string }[];
+  relatedSearches: string[];
+  aiOverview: { text: string; sources: { title: string; url: string }[] } | null;
+};
 type TermsRow = { keyword: string; terms?: { term: string; target_range?: { min?: number | null; max?: number | null } }[]; pages?: string[]; error?: string };
 type GuardUsage = Record<string, { usedToday: number; cap: number; pausedUntil: string | null }>;
 
@@ -21,8 +27,8 @@ const capHit = (e?: string) => !!e && /cap of|paused/i.test(e);
 
 export default function SeoLabTab() {
   const [keywords, setKeywords] = useState<string[]>([]);
-  const [domain, setDomain] = useState('');
   const [ranks, setRanks] = useState<Record<string, RankRow>>({});
+  const [serps, setSerps] = useState<Record<string, SerpDetail | null>>({});
   const [terms, setTerms] = useState<Record<string, TermsRow>>({});
   const [running, setRunning] = useState<'' | 'rank' | 'terms'>('');
   const [progress, setProgress] = useState('');
@@ -32,8 +38,8 @@ export default function SeoLabTab() {
   const [showTable, setShowTable] = useState(false);
   const stop = useRef(false);
 
-  // One click does everything: load the tracked keywords from SE Ranking (Project API, no credits),
-  // then SERPHouse clone (rank) -> Surfer clone (terms) -> one prompt per keyword.
+  // One click does everything: load the approved strategy's priority keywords (no credits),
+  // then SERPHouse clone (rank + SERP) -> Surfer clone (terms) -> one prompt per keyword.
   // Local maps are kept alongside React state so the later phases see the fresh data.
   async function runAll() {
     stop.current = false;
@@ -41,18 +47,18 @@ export default function SeoLabTab() {
     const termsMap: Record<string, TermsRow> = { ...terms };
 
     setRunning('rank');
-    setProgress('Loading tracked keywords from SE Ranking…');
+    setProgress('Loading the approved strategy priority keywords…');
     let list = keywords;
     try {
       const r = await fetch('/api/seolab/keywords');
       const j = await r.json();
-      if (!r.ok || j.error) { setProgress(`SE Ranking: ${j.error || r.statusText}`); setRunning(''); return; }
+      if (!r.ok || j.error) { setProgress(`Keywords: ${j.error || r.statusText}`); setRunning(''); return; }
       list = j.keywords || [];
       setKeywords(list);
       setPrompts([]);
-      setProgress(`${list.length} tracked keyword(s) loaded from SE Ranking.`);
+      setProgress(`${list.length} priority keyword(s) loaded from the approved strategy.`);
     } catch (e: any) {
-      setProgress(`SE Ranking: ${String(e?.message || e)}`);
+      setProgress(`Keywords: ${String(e?.message || e)}`);
       setRunning('');
       return;
     }
@@ -63,9 +69,10 @@ export default function SeoLabTab() {
       if (rankMap[kw] && !rankMap[kw].error) { done++; continue; } // already fetched, never pay twice
       setProgress(`Step 1/3 SERPHouse clone: "${kw}" (${done + 1}/${list.length})… Google gap is 45-120s, so this is slow by design.`);
       try {
-        const r = await fetch(`/api/seolab/rank?keyword=${encodeURIComponent(kw)}${domain ? `&domain=${encodeURIComponent(domain)}` : ''}`);
+        const r = await fetch(`/api/seolab/rank?keyword=${encodeURIComponent(kw)}`);
         const j = await r.json();
         if (j.usage) setGuard(j.usage);
+        if (j.serp) setSerps((p) => ({ ...p, [kw]: j.serp }));
         const row: RankRow = j.row ?? { keyword: kw, engine: 'google', position: null, url: null, checked: 0, error: j.error || 'no row' };
         rankMap[kw] = row;
         setRanks((p) => ({ ...p, [kw]: row }));
@@ -109,7 +116,7 @@ export default function SeoLabTab() {
   }
 
   function buildPromptFrom(rankMap: Record<string, RankRow>, termsMap: Record<string, TermsRow>, kwList: string[] = keywords) {
-    const site = domain || 'our site';
+    const site = 'usaindiacfo.com';
     const head = [
       `Write one SEO blog post for the keyword below for ${site} (US-India cross-border CFO, tax and compliance services).`,
       `Answer-first opening, clear H2/H3 structure, accurate and specific; never invent a figure, rate, deadline or section number; no em dashes, no AI filler.`,
@@ -141,13 +148,13 @@ export default function SeoLabTab() {
         <CardHeader>
           <CardTitle>SEO Lab</CardTitle>
           <CardDescription>
-            One click: tracked keywords come straight from SE Ranking, go through the in-house SERPHouse clone (Google rank, top 30, India)
-            and Surfer clone (terms from the top-ranking pages), and end as one copy-ready blog prompt per keyword. No paid API is called here.
+            One click: the approved Monthly Strategy&apos;s priority keywords (the same ones the blog pipeline works on) go through the
+            in-house SERPHouse clone (Google rank + full SERP, top 30, India) and Surfer clone (terms from the top-ranking pages),
+            and end as one copy-ready blog prompt per keyword. No paid API is called here.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
-            <Input placeholder="Site domain (default: the connected site)" className="max-w-xs" value={domain} onChange={(e) => setDomain(e.target.value)} />
             {keywords.length > 0 && <Badge variant="secondary">{keywords.length} keywords</Badge>}
             {g && <Badge variant={g.usedToday >= g.cap ? 'destructive' : 'outline'}>Google today: {g.usedToday}/{g.cap}</Badge>}
           </div>
@@ -248,27 +255,92 @@ export default function SeoLabTab() {
                         </ol>
                       </div>
                     )}
-                    {v === 'serp' && (
-                      <div className="rounded border bg-muted/40 p-2 text-xs space-y-1">
-                        <p><span className="font-medium">Keyword:</span> {p.keyword}</p>
-                        <p>
-                          <span className="font-medium">Current Google (India) rank:</span>{' '}
-                          {!r ? 'not checked yet' : r.error ? r.error : r.position ? `#${r.position}${r.url ? ` (${r.url})` : ''}` : `not in top ${r.checked || 30}`}
-                        </p>
-                        {t?.pages?.length ? (
-                          <div>
-                            <p className="font-medium">Current top-ranking pages:</p>
-                            <ol className="list-decimal pl-5 space-y-0.5">
-                              {t.pages.slice(0, 5).map((u) => (
-                                <li key={u} className="break-all">{u}</li>
-                              ))}
-                            </ol>
-                          </div>
-                        ) : (
-                          <p className="text-muted-foreground">Top pages not fetched yet (run the Surfer clone for this keyword).</p>
-                        )}
-                      </div>
-                    )}
+                    {v === 'serp' && (() => {
+                      const s = serps[p.keyword];
+                      return (
+                        <div className="rounded border bg-muted/40 p-2 text-xs space-y-2">
+                          <p>
+                            <span className="font-medium">{p.keyword}</span>
+                            {' — Google (India) rank: '}
+                            {!r ? 'not checked yet' : r.error ? r.error : r.position ? `#${r.position}` : `not in top ${r.checked || 30}`}
+                            {r?.url ? <span className="text-muted-foreground break-all"> ({r.url})</span> : null}
+                          </p>
+                          {!s && <p className="text-muted-foreground">SERP detail not fetched yet; it arrives with the next rank check of this keyword.</p>}
+                          {s && (
+                            <>
+                              <details className="rounded border bg-background p-2">
+                                <summary className="cursor-pointer font-medium">Top pages ({s.organic.length})</summary>
+                                <ol className="mt-1 list-decimal pl-5 space-y-1">
+                                  {s.organic.map((o) => (
+                                    <li key={o.position}>
+                                      <span className="font-medium">{o.title || o.domain}</span>
+                                      <span className="text-muted-foreground"> — {o.domain}</span>
+                                      <div className="break-all text-muted-foreground">{o.url}</div>
+                                      {o.snippet && <div>{o.snippet}</div>}
+                                    </li>
+                                  ))}
+                                </ol>
+                              </details>
+                              <details className="rounded border bg-background p-2">
+                                <summary className="cursor-pointer font-medium">People also ask ({s.peopleAlsoAsk.length})</summary>
+                                {s.peopleAlsoAsk.length ? (
+                                  <ul className="mt-1 list-disc pl-5 space-y-1">
+                                    {s.peopleAlsoAsk.map((q) => (
+                                      <li key={q.question}>
+                                        <span className="font-medium">{q.question}</span>
+                                        {q.answer && <div className="text-muted-foreground">{q.answer}</div>}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                ) : (
+                                  <p className="mt-1 text-muted-foreground">No PAA box on this SERP.</p>
+                                )}
+                              </details>
+                              <details className="rounded border bg-background p-2">
+                                <summary className="cursor-pointer font-medium">AI Overview {s.aiOverview ? '' : '(none on this SERP)'}</summary>
+                                {s.aiOverview ? (
+                                  <div className="mt-1 space-y-1">
+                                    {s.aiOverview.text && <p>{s.aiOverview.text}</p>}
+                                    {s.aiOverview.sources.length > 0 && (
+                                      <div>
+                                        <p className="font-medium">Cited sources:</p>
+                                        <ul className="list-disc pl-5">
+                                          {s.aiOverview.sources.map((src) => (
+                                            <li key={src.url} className="break-all">{src.title || src.url} <span className="text-muted-foreground">{src.url}</span></li>
+                                          ))}
+                                        </ul>
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <p className="mt-1 text-muted-foreground">Google showed no AI Overview for this keyword.</p>
+                                )}
+                              </details>
+                              <details className="rounded border bg-background p-2">
+                                <summary className="cursor-pointer font-medium">Related searches ({s.relatedSearches.length})</summary>
+                                {s.relatedSearches.length ? (
+                                  <ul className="mt-1 list-disc pl-5 space-y-0.5">
+                                    {s.relatedSearches.map((q) => <li key={q}>{q}</li>)}
+                                  </ul>
+                                ) : (
+                                  <p className="mt-1 text-muted-foreground">None returned.</p>
+                                )}
+                              </details>
+                            </>
+                          )}
+                          {t?.pages?.length ? (
+                            <details className="rounded border bg-background p-2">
+                              <summary className="cursor-pointer font-medium">Pages the coverage terms came from ({Math.min(t.pages.length, 5)})</summary>
+                              <ol className="mt-1 list-decimal pl-5 space-y-0.5">
+                                {t.pages.slice(0, 5).map((u) => (
+                                  <li key={u} className="break-all">{u}</li>
+                                ))}
+                              </ol>
+                            </details>
+                          ) : null}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </details>
               );
