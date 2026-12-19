@@ -86,14 +86,15 @@ export const PAGES: { key: string; label: string }[] = [
   { key: 'associates', label: 'Team Training' }, { key: 'team', label: 'Team & Roles' }, { key: 'activity', label: 'Activity Log' }, { key: 'learning', label: 'Learning' },
   { key: 'guide', label: 'Guide & map' },
   { key: 'settings', label: 'Settings' },
+  { key: 'seolab', label: 'SEO Lab' },
 ];
 const ALL_PAGES = PAGES.map((p) => p.key);
 const HIDDEN_PAGES: Record<Role, string[]> = {
   admin: [],
-  manager: ['settings'],
-  analyst: ['team', 'settings'],
-  tester: ['team'],
-  user: ['sitecontent', 'keywords', 'topics', 'drafts', 'audit', 'renewal', 'revenue', 'overall', 'seo', 'aeo', 'geo', 'sxo', 'training', 'meetings', 'activity', 'learning', 'team', 'settings'],
+  manager: ['settings', 'seolab'],
+  analyst: ['team', 'settings', 'seolab'],
+  tester: ['team', 'seolab'],
+  user: ['sitecontent', 'keywords', 'topics', 'drafts', 'audit', 'renewal', 'revenue', 'overall', 'seo', 'aeo', 'geo', 'sxo', 'training', 'meetings', 'activity', 'learning', 'team', 'settings', 'seolab'],
 };
 
 // What a person can see and do: their role's access (the admin can change it per role), plus extra
@@ -151,6 +152,8 @@ export function actionFor(method: string, path: string): Action | null {
     if (/^\/api\/(serphouse|surfer|bing|site|zoho|gbp|seranking|gsc)\/test(\/|$)/.test(p)) return 'credits.view';
     // The Meeting insights page checks its Fireflies connection (shows the connected name).
     if (/^\/api\/fireflies\/test(\/|$)/.test(p)) return 'reports.view';
+    // SEO Lab (in-house SERP clone runs) is admin-only.
+    if (/^\/api\/seolab\//.test(p)) return 'settings.change';
     if (/^\/api\/performance\/download|^\/api\/audit\/[^/]+\/download/.test(p)) return 'reports.download';
     // Keyword research (Write a blog) is a paid SE Ranking lookup: content work, like the tab it serves.
     if (/^\/api\/seranking\/research$/.test(p)) return 'content.work';

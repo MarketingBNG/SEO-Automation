@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'next/navigation';
 import { signOut, useSession } from 'next-auth/react';
 import {
-  Activity, BarChart3, Brain, BookOpen, Bot, BrainCircuit, CalendarClock, CalendarRange, FileSearch, FileText, Globe, GraduationCap, House, PanelsTopLeft, KeyRound, Lightbulb,
+  Activity, BarChart3, Brain, BookOpen, Bot, BrainCircuit, CalendarClock, CalendarRange, FileSearch, FileText, FlaskConical, Globe, GraduationCap, House, PanelsTopLeft, KeyRound, Lightbulb,
   CircleDollarSign, LogOut, MessageSquareQuote, RefreshCcw, RefreshCw, Search, Settings, Share2, ShieldCheck, Sparkles, Users, MousePointerClick,
 } from 'lucide-react';
 import {
@@ -49,6 +49,7 @@ const ActivityTab = dynamic(() => import('@/components/tabs/activity-tab'), { lo
 const SettingsTab = dynamic(() => import('@/components/tabs/settings-tab'), { loading });
 const TeamTab = dynamic(() => import('@/components/tabs/team-tab'), { loading });
 const UsageTab = dynamic(() => import('@/components/tabs/usage-tab'), { loading });
+const SeoLabTab = dynamic(() => import('@/components/tabs/seolab-tab'), { loading });
 const GuideTab = dynamic(() => import('@/components/tabs/guide-tab'), { loading });
 const StrategyTab = dynamic(() => import('@/components/tabs/strategy-tab'), { loading });
 const MonthRunning = dynamic(() => import('@/components/tabs/strategy-tab').then((m) => m.MonthRunning), { loading });
@@ -70,6 +71,7 @@ const TABS = [
   { key: 'audit', label: 'Check a blog', icon: FileSearch, group: 'Write', hint: 'Audit and rewrite a blog from a file or a link' },
   { key: 'renewal', label: 'Refresh a live blog', icon: RefreshCcw, group: 'Write', hint: 'Rewrite an old post on the website' },
   { key: 'training', label: 'Writing rules', icon: BrainCircuit, group: 'Write', hint: 'The guidelines every blog follows' },
+  { key: 'seolab', label: 'SEO Lab', icon: FlaskConical, group: 'Write', hint: 'Run a keyword list through the in-house SERPHouse and Surfer clones, then build blog prompts' },
 
   { key: 'sitecontent', label: 'Website Content', icon: PanelsTopLeft, group: 'Website', hint: 'Pages and blog posts of the new website' },
 
@@ -423,6 +425,7 @@ export default function Dashboard() {
                 </>
               )}
               {k === 'settings' && <SettingsTab />}
+              {k === 'seolab' && <SeoLabTab />}
               {k === 'team' && <TeamTab />}
               {k === 'guide' && <GuideTab tabs={TABS} groups={GROUP_LABEL} onOpen={setTab} />}
               </TabBoundary>
