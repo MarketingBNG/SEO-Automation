@@ -1,5 +1,5 @@
 import { guarded, cacheGet, cachePut, reportBlock, reportOk, EngineBlocked } from './guard';
-import { resolveProxyUrl, buildOpenSerpHeaders } from './webshareProxy';
+import { resolveProxyUrl, buildOpenSerpHeaders, quarantineProxy, clearProxyQuarantine, getActiveProxyCount } from './webshareProxy';
 // Module 1: thin client for a self-hosted OpenSerp server (openserp/, github.com/karust/openserp).
 // No API key and no per-search billing. Set OPENSERP_URL (default http://127.0.0.1:7000) and, when the
 // server sits behind a proxy pool, OPENSERP_PROXY_URL (sent as a header, see openserp/docs/openapi.yaml).
@@ -59,36 +59,84 @@ export async function search(engine: Engine, text: string, o: SearchOpts = {}): 
   if (o.region) q.set('region', o.region);
   if (o.site) q.set('site', o.site);
   if (o.extract) q.set('extract', String(Math.min(5, o.extract)));
-  const headers: Record<string, string> = {};
-  const proxy = await proxyFor(o.region);
-  if (proxy) Object.assign(headers, buildOpenSerpHeaders(proxy));
-  try {
-    return await guarded(engine, async () => {
-      const res = await fetch(`${base()}/${engine}/search?${q}`, { headers, signal: AbortSignal.timeout(o.timeoutMs ?? 120000) });
-      const json: any = await res.json().catch(() => ({}));
-      const blocked = [403, 429, 502, 503].includes(res.status) && /captcha|block|rate|denied|unusual|too many/i.test(JSON.stringify(json));
-      if (blocked || res.status === 429) { reportBlock(engine); return { engine, results: [], error: `OpenSerp ${engine}: blocked by the engine (${res.status}); paused` }; }
-      if (!res.ok) return { engine, results: [], error: `OpenSerp ${engine} ${res.status}: ${json.error?.message || json.error || res.statusText}` };
-      // OpenSerp sends sponsored rows in the same list with ad:true / type:"ad". They are split off so they never count as an organic rank.
-      const all: SerpResult[] = (json.results || []).map((r: any, i: number) => ({
-        rank: r.rank ?? r.position?.organic ?? i + 1, engine, title: r.title || '', url: r.url || '', domain: r.domain || hostOf(r.url || r.display_url), snippet: r.snippet || r.description || '', extracted: r.extracted,
-        ad: r.ad === true || r.type === 'ad',
-      }));
-      const results = all.filter((r) => !r.ad), ads = all.filter((r) => r.ad);
-      // An empty first page for a normal query usually means a silent block, so it counts as one.
-      if (!results.length) { reportBlock(engine); return { engine, results, error: `OpenSerp ${engine}: empty page (probably blocked); paused` }; }
-      reportOk(engine);
-      const out: SerpResponse = { engine, results, features: (json.serp_features || []) as Feature[], ads };
-      if (isUnrelatedSerp(text, results)) { out.unrelated = true; return out; } // flagged, not cached
-      if (engine === 'google' && results.length < 8) { out.incomplete = true; return out; } // short Google page: usable features, not cached
-      cachePut(key, out);
-      return out;
-    });
-  } catch (e: any) {
-    return { engine, results: [], error: e instanceof EngineBlocked ? e.message : `OpenSerp ${engine}: ${e?.message || e}` };
-  }
-}
 
+  const activeCount = await getActiveProxyCount(o.region).catch(() => 0);
+  const maxAttempts = engine === 'google' ? Math.max(1, Math.min(activeCount || 1, 5)) : 1;
+  let lastError = `OpenSerp ${engine}: proxy pool exhausted`;
+  let exhausted = false;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    let proxy = '';
+    try {
+      proxy = await proxyFor(o.region, engine);
+      const headers: Record<string, string> = { ...buildOpenSerpHeaders(proxy) };
+
+      const res = await guarded(engine, async () => {
+        const resp = await fetch(`${base()}/${engine}/search?${q}`, { headers, signal: AbortSignal.timeout(o.timeoutMs ?? 120000) });
+        const json: any = await resp.json().catch(() => ({}));
+        const rawText = JSON.stringify(json);
+        const isBlockStatus = [403, 429, 502, 503].includes(resp.status);
+        const blocked = resp.status === 429 || (isBlockStatus && /captcha|block|rate|denied|unusual|too many/i.test(rawText));
+
+        if (blocked) {
+          const ttl = resp.status === 429 || resp.status === 403 ? 15 * 60_000 : 5 * 60_000;
+          quarantineProxy(proxy, ttl);
+          return { kind: 'blocked' as const, status: resp.status, error: `OpenSerp ${engine}: blocked by the engine (${resp.status})` };
+        }
+
+        if (!resp.ok) {
+          return { kind: 'error' as const, status: resp.status, error: `OpenSerp ${engine} ${resp.status}: ${json.error?.message || json.error || resp.statusText}` };
+        }
+
+        const all: SerpResult[] = (json.results || []).map((r: any, i: number) => ({
+          rank: r.rank ?? r.position?.organic ?? i + 1, engine, title: r.title || '', url: r.url || '', domain: r.domain || hostOf(r.url || r.display_url), snippet: r.snippet || r.description || '', extracted: r.extracted,
+          ad: r.ad === true || r.type === 'ad',
+        }));
+        const results = all.filter((r) => !r.ad), ads = all.filter((r) => r.ad);
+
+        if (!results.length) {
+          quarantineProxy(proxy, 10 * 60_000);
+          return { kind: 'empty' as const, results, error: `OpenSerp ${engine}: empty page (probably blocked)` };
+        }
+
+        clearProxyQuarantine(proxy);
+        reportOk(engine);
+        const out: SerpResponse = { engine, results, features: (json.serp_features || []) as Feature[], ads };
+        if (isUnrelatedSerp(text, results)) { out.unrelated = true; return { kind: 'ok' as const, out }; }
+        if (engine === 'google' && results.length < 8) { out.incomplete = true; return { kind: 'ok' as const, out }; }
+        cachePut(key, out);
+        return { kind: 'ok' as const, out };
+      });
+
+      if (res.kind === 'ok') return res.out;
+      lastError = res.error;
+      if (res.kind === 'blocked' || res.kind === 'empty') {
+        exhausted = true;
+        continue;
+      }
+      return { engine, results: [], error: res.error };
+    } catch (e: any) {
+      if (e instanceof EngineBlocked) {
+        return { engine, results: [], error: e.message };
+      }
+      if (proxy) quarantineProxy(proxy, 3 * 60_000);
+      lastError = `OpenSerp ${engine}: ${e?.message || e}`;
+      if (/PROXY_REQUIRED/i.test(String(e?.message || e))) {
+        return { engine, results: [], error: lastError };
+      }
+    }
+  }
+
+  if (exhausted && engine === 'google') {
+    const remaining = await getActiveProxyCount(o.region).catch(() => 0);
+    if (remaining === 0) {
+      reportBlock(engine);
+      return { engine, results: [], error: `${lastError}; proxy pool exhausted, paused` };
+    }
+  }
+
+  return { engine, results: [], error: lastError };
+}
 // All three engines at once. An engine that fails comes back with an error and no results; the others still count.
 export async function searchAll(text: string, o: SearchOpts = {}, list: Engine[] = engines()) {
   return Promise.all(list.map((e) => search(e, text, o)));

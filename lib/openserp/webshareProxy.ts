@@ -105,6 +105,29 @@ function nextFromList(list: string[]): string | null {
   return list[idx];
 }
 
+const quarantinedProxies = new Map<string, number>();
+
+export function quarantineProxy(proxyUrl: string, ttlMs = 10 * 60_000): void {
+  if (!proxyUrl) return;
+  quarantinedProxies.set(proxyUrl, Date.now() + ttlMs);
+}
+
+export function clearProxyQuarantine(proxyUrl: string): void {
+  if (!proxyUrl) return;
+  quarantinedProxies.delete(proxyUrl);
+}
+
+function filterQuarantined(list: string[]): string[] {
+  const now = Date.now();
+  const active: string[] = [];
+  for (const u of list) {
+    const until = quarantinedProxies.get(u);
+    if (until && until > now) continue;
+    if (until) quarantinedProxies.delete(u);
+    active.push(u);
+  }
+  return active;
+}
 export async function resolveProxyUrl(region?: string, engine?: EngineName): Promise<string> {
   const cc = (region || "").trim().toUpperCase();
   const allowFallbackAny = process.env.WEBSHARE_FALLBACK_ANY === "1";
@@ -134,8 +157,36 @@ export async function resolveProxyUrl(region?: string, engine?: EngineName): Pro
   );
 }
 
+export async function getActiveProxyCount(region?: string): Promise<number> {
+  const cc = (region || "").trim().toUpperCase();
+  const allowFallbackAny = process.env.WEBSHARE_FALLBACK_ANY === "1";
+  const envCandidates = [
+    ...parseProxyList(cc === "IN" ? process.env.OPENSERP_PROXY_IN : undefined),
+    ...parseProxyList(cc === "US" ? process.env.OPENSERP_PROXY_US : undefined),
+    ...parseProxyList(process.env.OPENSERP_PROXY_URL),
+  ];
+  const ws = await fetchWebshareProxies();
+  const regionalPool = cc ? ws.byCountry[cc] ?? [] : [];
+  const rawPool = envCandidates.length > 0
+    ? envCandidates
+    : regionalPool.length > 0
+      ? regionalPool
+      : allowFallbackAny
+        ? ws.all
+        : [];
+  return filterQuarantined(rawPool).length;
+}
+export function assertValidProxyUrl(proxyUrl?: string): string {
+  const trimmed = (proxyUrl || "").trim();
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) {
+    throw new Error("PROXY_REQUIRED: Refusing SERP request without valid proxy URL (no office IP fallback).");
+  }
+  return trimmed;
+}
+
 export function buildOpenSerpHeaders(proxyUrl: string): Record<string, string> {
+  const validUrl = assertValidProxyUrl(proxyUrl);
   return {
-    "X-Proxy-URL": proxyUrl,
+    "X-Proxy-URL": validUrl,
   };
 }
