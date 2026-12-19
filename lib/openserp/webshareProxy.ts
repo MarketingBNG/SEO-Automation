@@ -6,6 +6,8 @@ interface WebshareProxy {
   username?: string;
   password?: string;
   proxy_address?: string;
+  port?: number;
+  http_port?: number;
   ports?: { http?: number; socks5?: number };
   country_code?: string;
   valid?: boolean;
@@ -38,7 +40,7 @@ function parseProxyList(raw?: string): string[] {
 function formatWebshareUrl(p: WebshareProxy): string | null {
   if (p.valid === false) return null;
   const host = p.proxy_address?.trim();
-  const port = p.ports?.http;
+  const port = p.ports?.http ?? p.port ?? p.http_port;
   if (!host || !port) return null;
   const user = p.username ? encodeURIComponent(p.username) : "";
   const pass = p.password ? encodeURIComponent(p.password) : "";
