@@ -2,16 +2,20 @@
 // Calls the clone read-only; all pacing/caps live in lib/openserp/guard.ts and are never overridden here.
 // Besides the rank row it returns the SERP detail SerpHouse gives the blog pipeline (top pages,
 // People Also Ask, AI Overview, related searches) from the same cached search - no extra budget.
+// Results are also saved as DB snapshots (seolab_serp_snapshots): a fresh snapshot (<24h) answers
+// without any search, and when a live fetch fails the last snapshot is returned marked degraded.
 import { NextRequest, NextResponse } from 'next/server';
 import { checkRank } from '@/lib/openserp/rank';
 import { usage } from '@/lib/openserp/guard';
 import { searchAll, type Feature } from '@/lib/openserp/client';
 import { publicHost } from '@/lib/siteConnector';
+import { getSerpSnapshot, saveSerpSnapshot } from '@/lib/seolab/serpStore';
 import { methodNotAllowed } from '../../_lib/http';
 
 export const runtime = 'nodejs';
 
 const ALLOWED_ENGINES = new Set(['google', 'bing']);
+const TTL_MS = 24 * 60 * 60 * 1000;
 
 // The SERP features of the (already cached) search, shaped like SerpHouse's live search result.
 function serpDetail(r: { results: { rank: number; title: string; url: string; domain: string; snippet?: string }[]; features?: Feature[] } | undefined) {
@@ -36,6 +40,7 @@ export async function GET(req: NextRequest) {
   const domain = (req.nextUrl.searchParams.get('domain') || '').trim() || publicHost();
   const rawEngines = (req.nextUrl.searchParams.get('engines') || '').trim();
   const retryMissing = req.nextUrl.searchParams.get('retry') === '1';
+  const forceFresh = req.nextUrl.searchParams.get('refresh') === '1';
 
   const parsedEngines = rawEngines
     ? rawEngines
@@ -45,6 +50,14 @@ export async function GET(req: NextRequest) {
     : [];
 
   if (!keyword) return NextResponse.json({ error: 'keyword is required' }, { status: 400 });
+
+  // DB-first: a fresh, non-degraded snapshot answers without touching the clone or the budget.
+  const existing = await getSerpSnapshot(keyword, 'google', 'IN').catch(() => null);
+  const isFresh = existing ? Date.now() - new Date(existing.fetchedAt).getTime() < TTL_MS : false;
+  if (!forceFresh && existing && isFresh && !existing.degraded) {
+    return NextResponse.json({ row: existing.row, serp: existing.serp, usage: usage(), cached: true, fetchedAt: existing.fetchedAt });
+  }
+
   try {
     const engines = parsedEngines.length ? parsedEngines : (['google'] as const);
     const rows = await checkRank(keyword, domain, {
@@ -56,9 +69,37 @@ export async function GET(req: NextRequest) {
     // Same query and options as checkRank just used, so this is served from the 24h disk cache
     // (no second paid-equivalent search); it only unlocks the SERP features for the UI.
     const serpRaw = await searchAll(keyword, { limit: 30, region: 'IN' }, [...engines]).catch(() => []);
-    const google = serpRaw.find((x) => x.engine === 'google' && !x.error) || serpRaw.find((x) => !x.error);
-    return NextResponse.json({ row: rows[0] ?? null, serp: serpDetail(google), usage: usage() });
+    const best = serpRaw.find((x) => x.engine === 'google' && !x.error) || serpRaw.find((x) => !x.error);
+    const row = rows[0] ?? null;
+    const detail = serpDetail(best);
+
+    if (row || detail) {
+      await saveSerpSnapshot({
+        keyword,
+        engine: 'google',
+        region: 'IN',
+        row,
+        serp: detail,
+        degraded: !detail || !row || !!row.error,
+        sourceEngine: best?.engine || engines[0],
+        fetchedAt: new Date().toISOString(),
+      }).catch(() => {});
+    }
+
+    return NextResponse.json({ row, serp: detail, usage: usage() });
   } catch (err: any) {
+    // Live fetch failed: serve the last snapshot, clearly marked, instead of an error-only reply.
+    if (existing) {
+      return NextResponse.json({
+        row: existing.row,
+        serp: existing.serp,
+        usage: usage(),
+        cached: true,
+        degraded: true,
+        fetchedAt: existing.fetchedAt,
+        warning: err?.message || 'live fetch failed; served the last stored snapshot',
+      });
+    }
     return NextResponse.json({ error: err.message, usage: usage() }, { status: 500 });
   }
 }

@@ -6,7 +6,7 @@
 // The clones are called as-is through /api/seolab/*; their caps and pacing are never touched.
 // The Google guard allows 40 searches a day, so big lists stop when the budget runs out and can
 // be continued the next day (already-fetched rows are kept on screen).
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -46,6 +46,41 @@ export default function SeoLabTab() {
   const [copied, setCopied] = useState('');
   const stop = useRef(false);
 
+  // Hydration: on mount, repaint instantly from localStorage, then overlay the DB snapshots
+  // (authoritative, survive deploys). Fresh in-memory data always wins over hydrated data.
+  const SEOLAB_CACHE_KEY = 'seolab_ui_cache_v1';
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const raw = localStorage.getItem(SEOLAB_CACHE_KEY);
+        if (raw) {
+          const s = JSON.parse(raw);
+          if (s.keywords?.length) setKeywords(s.keywords);
+          if (s.ranks) setRanks((prev) => ({ ...s.ranks, ...prev }));
+          if (s.serps) setSerps((prev) => ({ ...s.serps, ...prev }));
+          if (s.terms) setTerms((prev) => ({ ...s.terms, ...prev }));
+          if (s.prompts?.length) setPrompts((prev) => (prev.length ? prev : s.prompts));
+        }
+      } catch {}
+      try {
+        const r = await fetch('/api/seolab/snapshots', { cache: 'no-store' });
+        if (!r.ok || cancelled) return;
+        const j = await r.json();
+        if (j.ranks) setRanks((prev) => ({ ...j.ranks, ...prev }));
+        if (j.serps) setSerps((prev) => ({ ...j.serps, ...prev }));
+      } catch {}
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SEOLAB_CACHE_KEY, JSON.stringify({ keywords, ranks, serps, terms, prompts }));
+    } catch {}
+  }, [keywords, ranks, serps, terms, prompts]);
+
   function toast(msg: string) {
     setCopied(msg);
     window.setTimeout(() => setCopied(''), 3000);
@@ -81,12 +116,8 @@ export default function SeoLabTab() {
       return;
     }
 
-    let done = 0;
-    for (const kw of list) {
-      if (stop.current) break;
-      if (rankMap[kw] && !rankMap[kw].error) { done++; continue; } // already fetched, never pay twice
-      setCurrentKw(kw);
-      setProgress(`Step 2/4 SERPHouse clone: "${kw}" (${done + 1}/${list.length})… Google gap is 45-120s, so this is slow by design.`);
+    // One rank fetch; returns 'cap' when the daily budget is gone (no point retrying today).
+    const fetchRank = async (kw: string): Promise<'ok' | 'cap' | 'err'> => {
       try {
         const r = await fetch(`/api/seolab/rank?keyword=${encodeURIComponent(kw)}`);
         const j = await r.json();
@@ -95,13 +126,49 @@ export default function SeoLabTab() {
         const row: RankRow = j.row ?? { keyword: kw, engine: 'google', position: null, url: null, checked: 0, error: j.error || 'no row' };
         rankMap[kw] = row;
         setRanks((p) => ({ ...p, [kw]: row }));
-        if (capHit(row.error) || capHit(j.error)) { capped = true; setProgress(`Google budget used up during rank; moving on with what is fetched (${done}/${list.length} ranked).`); break; }
+        if (capHit(row.error) || capHit(j.error)) return 'cap';
+        return row.error ? 'err' : 'ok';
       } catch (e: any) {
         const row: RankRow = { keyword: kw, engine: 'google', position: null, url: null, checked: 0, error: String(e?.message || e) };
         rankMap[kw] = row;
         setRanks((p) => ({ ...p, [kw]: row }));
+        return 'err';
       }
+    };
+    // A wait that the Stop button can interrupt.
+    const wait = async (ms: number) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end && !stop.current) await new Promise((r) => setTimeout(r, 1000));
+    };
+
+    let done = 0;
+    for (const kw of list) {
+      if (stop.current) break;
+      if (rankMap[kw] && !rankMap[kw].error) { done++; continue; } // already fetched, never pay twice
+      setCurrentKw(kw);
+      setProgress(`Step 2/4 SERPHouse clone: "${kw}" (${done + 1}/${list.length})… Google gap is 45-120s, so this is slow by design.`);
+      const res = await fetchRank(kw);
+      if (res === 'cap') { capped = true; setProgress(`Google budget used up during rank; moving on with what is fetched (${done}/${list.length} ranked).`); break; }
       done++;
+    }
+
+    // Recovery passes: a keyword that failed mid-run (engine paused / breaker open) is retried in
+    // the SAME run, after a wait that lets the engine's own recovery window pass. Same caps, same
+    // pacing, same IP - this is patience, not evasion. Two extra passes at most.
+    for (let pass = 1; pass <= 2 && !stop.current && !capped; pass++) {
+      const missing = list.filter((kw) => !rankMap[kw] || rankMap[kw].error);
+      if (!missing.length) break;
+      setCurrentKw('');
+      setProgress(`Recovery pass ${pass}/2: ${missing.length} keyword(s) failed mid-run; waiting 90s for the engine to recover, then retrying them…`);
+      await wait(90_000);
+      if (stop.current) break;
+      for (const kw of missing) {
+        if (stop.current) break;
+        setCurrentKw(kw);
+        setProgress(`Recovery pass ${pass}/2 SERPHouse clone: "${kw}"…`);
+        const res = await fetchRank(kw);
+        if (res === 'cap') { capped = true; setProgress('Google budget used up during the recovery pass; the rest finishes on the next run.'); break; }
+      }
     }
 
     if (!stop.current) {
