@@ -17,7 +17,7 @@ type EngineState = { day: string; used: number; blocks: number; pausedUntil: num
 export type GuardOpts = { lane?: string };
 
 const gaps: Record<string, [number, number]> = { google: [45000, 120000], bing: [8000, 20000], duckduckgo: [10000, 25000] };
-const caps: Record<string, number> = { google: 40, bing: 300, duckduckgo: 400 };
+const caps: Record<string, number> = { google: 1500, bing: 300, duckduckgo: 400 };
 const BREAKER_HOURS = [1, 3, 12];
 
 const today = () => new Date().toISOString().slice(0, 10);
