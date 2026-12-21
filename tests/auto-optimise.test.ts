@@ -86,6 +86,20 @@ test('a blog already optimised (by the button or earlier) is not optimised again
   }
 });
 
+test('an optimise cut off by a restart (a deploy) is tried again, not taken as done', { skip: !db }, async () => {
+  const { prisma, add, cleanup } = await setup();
+  const { blogsToOptimise } = await import('../lib/autoOptimise');
+  try {
+    const cut = await add({});
+    await prisma.blog_audits.create({ data: { title: 'x', content_html: 'x', word_count: 1, audit_status: 'running', issues: '[]', suggestions: '[]', facts: '[]', draft_id: cut, mode: 'optimise' } });
+    assert.deepEqual(await blogsToOptimise(), [cut], 'one more try after being cut off');
+    await prisma.blog_audits.create({ data: { title: 'x', content_html: 'x', word_count: 1, audit_status: 'running', issues: '[]', suggestions: '[]', facts: '[]', draft_id: cut, mode: 'optimise' } });
+    assert.deepEqual(await blogsToOptimise(), [], 'cut off twice: left for a person');
+  } finally {
+    await cleanup();
+  }
+});
+
 test('waits while AI work is paused, in Testing mode, or when turned off', { skip: !db }, async () => {
   const { settings, add, cleanup } = await setup();
   const { autoOptimiseDrafts } = await import('../lib/autoOptimise');

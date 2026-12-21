@@ -28,11 +28,15 @@ export async function blogsToOptimise(limit = 20): Promise<number[]> {
   if (!candidates.length) return [];
   const ids = candidates.map((d) => d.id);
   const audits = await prisma.blog_audits.findMany({ where: { draft_id: { in: ids }, mode: 'optimise' }, select: { draft_id: true, audit_status: true } });
+  const { isOptimising } = await import('./optimise');
   const done = new Set<number>();
   const failed = new Map<number, number>();
   for (const a of audits) {
     if (a.draft_id == null) continue;
-    if (a.audit_status === 'failed') failed.set(a.draft_id, (failed.get(a.draft_id) || 0) + 1);
+    // "running" but not running in this server: cut off by a restart (a deploy), so it counts as a
+    // failed try and is tried again, instead of the blog looking optimised forever.
+    const cutOff = a.audit_status === 'running' && !isOptimising(a.draft_id);
+    if (a.audit_status === 'failed' || cutOff) failed.set(a.draft_id, (failed.get(a.draft_id) || 0) + 1);
     else done.add(a.draft_id); // optimised, or running now
   }
   const out: number[] = [];
