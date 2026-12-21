@@ -70,6 +70,9 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 //    design). Saved as a candidate, NOT as the cover: { key, url, source }. May spend a small AI call
 //    (art direction) and an image; the AI parts are skipped in Testing mode and while AI work is paused.
 //  { action: 'use', key }: the person picked that banner; it becomes the cover the post carries.
+//  { action: 'text', white, gold?, byline?, design }: the house design redrawn with these exact words (no AI).
+//  { action: 'edited', image: data URL }: a banner edited in the browser's picture editor (no AI).
+//    Both return a preview { key, url }, kept with 'use' like any other.
 //  no body: make a new photo cover and use it right away ("New photo cover", as before).
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const id = toId((await params).id);
@@ -87,11 +90,33 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       return NextResponse.json({ error: `The banner could not be made: ${String(e?.message || e).slice(0, 200)}` }, { status: 500 });
     }
   }
+  // Edited by hand (no AI): the house design with typed words, or any banner edited in the browser.
+  // Saved as a preview; "use" keeps it. A blog already on the website keeps its banner here.
+  if (body?.action === 'text' || body?.action === 'edited') {
+    if (draft.wp_post_url) return NextResponse.json({ error: 'This blog is already on the website: its banner is not changed here.' }, { status: 409 });
+    const { bannerTextFrom, textBanner, editedBanner } = await import('@/lib/bannerEdit');
+    try {
+      let key: string;
+      if (body.action === 'text') {
+        const t = bannerTextFrom(body);
+        if ('error' in t) return NextResponse.json({ error: t.error }, { status: 400 });
+        key = await textBanner(id, t);
+      } else {
+        const r = await editedBanner(id, body.image);
+        if (typeof r !== 'string') return NextResponse.json({ error: r.error }, { status: 400 });
+        key = r;
+      }
+      return NextResponse.json({ ok: true, key, url: `/api/uploads/${key}` });
+    } catch (e: any) {
+      return NextResponse.json({ error: `The banner could not be made: ${String(e?.message || e).slice(0, 200)}` }, { status: 500 });
+    }
+  }
   if (body?.action === 'use') {
     const key = await checkCandidate(body.key);
     if (!key) return NextResponse.json({ error: 'That banner was not found. Make it again.' }, { status: 400 });
     await prisma.drafts.update({ where: { id }, data: { featured_image_path: key, updated_at: sqlNow() } });
-    await activity.log('draft.creative_uploaded', { entityType: 'draft', entityId: id, details: `"${draft.title}" (banner chosen from the preview)`, actor: await getActor() });
+    const how = /-edit-/.test(key) ? 'banner edited by hand' : 'banner chosen from the preview';
+    await activity.log('draft.creative_uploaded', { entityType: 'draft', entityId: id, details: `"${draft.title}" (${how})`, actor: await getActor() });
     return NextResponse.json({ ok: true, key });
   }
   // "New photo cover" (shared with the assistant's draft_new_cover, lib/draftActions.ts).
