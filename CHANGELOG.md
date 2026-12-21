@@ -4,6 +4,9 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 `main`. Format: `- (part) what changed and what it means for the work`, where the part is the one it
 affects most: writer, fact-check, ops, seo, publisher, social.
 
+## 2026-12-21
+- (publisher) Blog addresses are now unique per blog: before an address is suggested or used, it is checked against every post on the website, every blog already sent there, and the addresses of older blogs still in the pipeline. Blogs that share a main keyword (for example several NRI tax filing in India blogs) no longer get the same URL; the first keeps /nri-tax-filing-india/, later ones get the keyword plus words from their own title (/nri-tax-filing-india-common-mistakes/). The "What goes live" address shows the same unique URL. Live posts keep their address.
+
 ## 2026-12-19
 - (seo) SEO Lab redesign: a 4-step pipeline strip with per-step counts, a Google budget bar (today's searches out of 40, with the paused-until time and an amber cap banner), a clear status line (Idle/Running/Paused/Stopped/Done/Error with the current keyword), explainer text folded into "How it works", and prompt rows that show Complete/Incomplete, rank, length and a Copy button without opening, plus a filter box and "Incomplete first" sort. Same data flow, routes and prompt text as before.
 - (seo) SEO Lab now runs only the approved Monthly Strategy's priority keywords (about 15-30) instead of the full SE Ranking tracked list; each prompt's Keyword & SERP box shows the full SERP (top pages, People also ask, AI Overview, related searches, coverage source pages) as click-to-expand sections; the Site domain box is removed, rank is always checked for the connected site. No extra Google searches: the SERP detail reuses the rank check's cached result.

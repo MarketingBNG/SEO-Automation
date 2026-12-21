@@ -7,8 +7,9 @@
 // allow only to a person who may publish straight away. The calendar autopilot does not use this.
 import prisma from '@/lib/prisma';
 import { stripActiveContent } from '@/lib/htmlSanitize';
-import { uploadImage, publishPost, updatePost, seoSlug, freeSlug, getPost, postStatus, postBySlug, siteConfigured, draftsRefused, SITE_NOT_SET_UP } from '@/lib/site';
+import { uploadImage, publishPost, updatePost, freeSlug, getPost, postStatus, postBySlug, siteConfigured, draftsRefused, SITE_NOT_SET_UP } from '@/lib/site';
 import { slugFromUrl } from '@/lib/siteConnector';
+import { plannedSlug } from '@/lib/plannedSlug';
 import * as activity from '@/lib/activity';
 import { getActor, getMe } from '@/lib/auth';
 import { canDo } from '@/lib/access';
@@ -237,7 +238,8 @@ export async function publishDraft(nid: number, opts: PublishOptions = {}): Prom
         featuredImageUrl: cover?.url,
         featuredImageAlt: cover ? coverAlt(draft) : undefined,
         status: wpStatus,
-        slug: keepAddress ? undefined : seoSlug(keyword || draft.title),
+        // Unique per blog: blogs sharing a main keyword get an address from their own title.
+        slug: keepAddress ? undefined : await plannedSlug({ keyword, title: draft.title, draftId: nid, ownPostId: draft.wp_post_id }),
         metaDescription: draft.meta_description,
         focusKeyphrase: keyword,
       };

@@ -7,6 +7,7 @@ import { methodNotAllowed, toId } from '../../_lib/http';
 import { needsExpertReview, publishPlan } from '@/lib/strategy/core';
 import { requireExpert } from '@/lib/reviewers';
 import { seoSlug } from '@/lib/site';
+import { plannedSlug } from '@/lib/plannedSlug';
 import { publicSite } from '@/lib/siteConnector';
 import { coverAlt } from '@/lib/cover';
 import { DRAFT_TOKEN_ACTOR, hasDraftToken } from '@/lib/draftToken';
@@ -49,7 +50,11 @@ export async function GET(req: NextRequest, { params }: Ctx) {
       }
     : null;
   const site = publicSite();
-  const planned_url = found.wp_post_url || `${site}/${seoSlug(sched?.main_keyword || row.keyword || found.title || '')}/`;
+  // The address it would get if published now (unique: a taken keyword address uses the title).
+  const kwForUrl = sched?.main_keyword || row.keyword || found.title || '';
+  const planned_url =
+    found.wp_post_url ||
+    `${site}/${await plannedSlug({ keyword: kwForUrl, title: found.title, draftId: nid, ownPostId: found.wp_post_id }).catch(() => seoSlug(kwForUrl))}/`;
   return NextResponse.json({ ...row, text_hash: wordsHash(found), facts, schedule, planned_url, cover_alt_shown: coverAlt(found), author_options: await authorNames(), checklist: await checklistState(found) }, { status: 200 });
 }
 
