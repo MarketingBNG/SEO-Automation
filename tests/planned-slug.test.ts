@@ -19,6 +19,7 @@ process.env.SLACK_WEBHOOK_URL = '';
 const site = new Map<string, Record<string, any>>();
 let nextId = 1;
 const outside: string[] = [];
+let slow = false;
 globalThis.fetch = (async (url: any, init?: any) => {
   const u = String(url instanceof Request ? url.url : url);
   if (u !== CONNECTOR) {
@@ -31,6 +32,7 @@ globalThis.fetch = (async (url: any, init?: any) => {
   const reply = (status: number, json: any) => new Response(JSON.stringify(json), { status, headers: { 'Content-Type': 'application/json' } });
   if (sig !== crypto.createHmac('sha256', SECRET).update(`${ts}\n${body}`).digest('hex')) return reply(401, { ok: false, error: 'bad signature' });
   const { action, data } = JSON.parse(body);
+  if (slow) await new Promise((r) => setTimeout(r, 15));
   const now = '2026-12-21 10:00:00';
   switch (action) {
     case 'post.list':
@@ -241,6 +243,49 @@ test('the review screen ("What goes live") shows the same unique address for eac
   } finally {
     await cleanup();
   }
+});
+
+// Publishing as both publish paths do: choose the address, then create the post.
+async function publishNow(d: { id: number; title: string | null }, lock: boolean) {
+  const { publishPost } = await import('../lib/site');
+  const { withAddressLock } = await import('../lib/strategy/publishLock');
+  const go = async () => publishPost({ title: d.title!, contentHtml: '<p>x</p>', slug: await plan(d) });
+  return lock ? withAddressLock(go) : go();
+}
+
+// Blogs the address reservation cannot see (not in the pipeline list), so only the lock keeps them apart.
+const unseen = (title: string) => ({ id: null as unknown as number, title });
+
+test('blogs on one keyword published in the same second: without the lock they clash (why it is needed)', async () => {
+  site.clear();
+  slow = true;
+  try {
+    const results = await Promise.allSettled([publishNow(unseen(TITLES[2]), false), publishNow(unseen(TITLES[2]), false)]);
+    assert.ok(results.some((r) => r.status === 'rejected'), 'both chose the same free address; the website refuses the second post');
+  } finally {
+    slow = false;
+  }
+});
+
+test('with the address lock: 5 blogs on one keyword published at the same instant get 5 addresses, all live', async () => {
+  site.clear();
+  slow = true;
+  try {
+    // The hardest case: same keyword AND same title, all published at once; plus different titles.
+    const blogs = [TITLES[2], TITLES[2], TITLES[2], TITLES[0], TITLES[1]].map(unseen);
+    const posts = await Promise.all(blogs.map((d) => publishNow(d, true)));
+    const links = posts.map((p) => p.link);
+    assert.equal(new Set(links).size, 5, links.join(', '));
+    assert.equal(site.size, 5, 'all five are on the website, none overwritten or refused');
+  } finally {
+    slow = false;
+  }
+});
+
+test('the address lock lets the next blog go on when one publish fails', async () => {
+  const { withAddressLock } = await import('../lib/strategy/publishLock');
+  await assert.rejects(withAddressLock(async () => { throw new Error('website down'); }));
+  assert.equal(await withAddressLock(async () => 'next one runs'), 'next one runs');
 });
 
 test('nothing was sent anywhere but the fake website', () => {

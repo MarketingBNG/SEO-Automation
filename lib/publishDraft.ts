@@ -10,6 +10,7 @@ import { stripActiveContent } from '@/lib/htmlSanitize';
 import { uploadImage, publishPost, updatePost, freeSlug, getPost, postStatus, postBySlug, siteConfigured, draftsRefused, SITE_NOT_SET_UP } from '@/lib/site';
 import { slugFromUrl } from '@/lib/siteConnector';
 import { plannedSlug } from '@/lib/plannedSlug';
+import { withAddressLock } from '@/lib/strategy/publishLock';
 import * as activity from '@/lib/activity';
 import { getActor, getMe } from '@/lib/auth';
 import { canDo } from '@/lib/access';
@@ -230,32 +231,36 @@ export async function publishDraft(nid: number, opts: PublishOptions = {}): Prom
       const contentHtml = `${withByline(faqAccordion(inline.html), author, reviewer || null)}\n${faqSchema(draft.content_html) || ''}\n${expertSchema({ title: draft.title, author, reviewer: reviewer || null, image: cover?.url || null }) || ''}`;
       // The address is set only on a new post: a live post (or the page a refresh replaces) keeps its URL.
       const keepAddress = Boolean(refreshUrl) || wpLive === 'publish';
-      const fields = {
-        title: draft.title,
-        contentHtml,
-        authorName: refreshUrl ? undefined : author,
-        excerpt: draft.meta_description,
-        featuredImageUrl: cover?.url,
-        featuredImageAlt: cover ? coverAlt(draft) : undefined,
-        status: wpStatus,
-        // Unique per blog: blogs sharing a main keyword get an address from their own title.
-        slug: keepAddress ? undefined : await plannedSlug({ keyword, title: draft.title, draftId: nid, ownPostId: draft.wp_post_id }),
-        metaDescription: draft.meta_description,
-        focusKeyphrase: keyword,
-      };
-      // A live post already at the planned address is reported (and left alone): the new post gets -2.
-      const freed = wpStatus === 'publish' && fields.slug ? await freeSlug(fields.slug, draft.wp_post_id).catch(() => null) : null;
-      // A refresh updates the live page it refreshes (found from its address, as the calendar does).
-      let target: number | null = draft.wp_post_id && wpLive ? draft.wp_post_id : null;
-      if (refreshUrl && !target) {
-        const found = await postBySlug(slugFromUrl(refreshUrl));
-        if (!found?.id) throw new Error(`The page this blog refreshes was not found: ${refreshUrl}`);
-        target = found.id;
-      }
-      // Already on the website (as a draft, or the refreshed page): update that post instead of making another one.
-      // A blog already live is never published as a new post (checked again: the read above may have changed).
-      if (!target && (draft.status === 'published' || draft.wp_post_url)) throw new Error(LIVE_POST_MISSING);
-      const post = target ? await updatePost(target, fields) : await publishPost(fields);
+      // Address chosen and post created under the address lock: no other blog takes the same address meanwhile.
+      const { fields, freed, post } = await withAddressLock(async () => {
+        const fields = {
+          title: draft.title,
+          contentHtml,
+          authorName: refreshUrl ? undefined : author,
+          excerpt: draft.meta_description,
+          featuredImageUrl: cover?.url,
+          featuredImageAlt: cover ? coverAlt(draft) : undefined,
+          status: wpStatus,
+          // Unique per blog: blogs sharing a main keyword get an address from their own title.
+          slug: keepAddress ? undefined : await plannedSlug({ keyword, title: draft.title, draftId: nid, ownPostId: draft.wp_post_id }),
+          metaDescription: draft.meta_description,
+          focusKeyphrase: keyword,
+        };
+        // A live post already at the planned address is reported (and left alone): the new post gets -2.
+        const freed = wpStatus === 'publish' && fields.slug ? await freeSlug(fields.slug, draft.wp_post_id).catch(() => null) : null;
+        // A refresh updates the live page it refreshes (found from its address, as the calendar does).
+        let target: number | null = draft.wp_post_id && wpLive ? draft.wp_post_id : null;
+        if (refreshUrl && !target) {
+          const found = await postBySlug(slugFromUrl(refreshUrl));
+          if (!found?.id) throw new Error(`The page this blog refreshes was not found: ${refreshUrl}`);
+          target = found.id;
+        }
+        // Already on the website (as a draft, or the refreshed page): update that post instead of making another one.
+        // A blog already live is never published as a new post (checked again: the read above may have changed).
+        if (!target && (draft.status === 'published' || draft.wp_post_url)) throw new Error(LIVE_POST_MISSING);
+        const post = target ? await updatePost(target, fields) : await publishPost(fields);
+        return { fields, freed, post };
+      });
       const seoSaved = Boolean(post.seoDescription);
 
       // updateMany: a draft deleted during the website calls does not turn a post that went out into

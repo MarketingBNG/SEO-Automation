@@ -18,3 +18,14 @@ export function claimPublish(rowId: number | null, draftId: number | null): (() 
     if (draftId != null) publishingDrafts.delete(draftId);
   };
 }
+
+// One blog at a time chooses its website address and is created there. Without this, two blogs that
+// share a keyword, published in the same second (calendar + a person, or two people), could both find
+// the same address free before either post exists. The next blog waits (a few seconds at most) and
+// then sees the first blog's post on the website, so it takes a different address.
+const q = globalThis as unknown as { __addressLock?: Promise<unknown> };
+export function withAddressLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = (q.__addressLock || Promise.resolve()).catch(() => {}).then(fn);
+  q.__addressLock = run.catch(() => {});
+  return run;
+}

@@ -10,7 +10,7 @@ import { researchAndWriteBlog, verifyAndCorrect } from '../anthropic';
 import { CreditPausedError, isCreditError, assertCredits } from '../aiCredits';
 import { aiMode, isAutomatic, TestingModeError } from '../aiQueue';
 import { withReplay, clearReplay, markAiWait } from '../aiReplay';
-import { claimPublish, publishingRows } from './publishLock';
+import { claimPublish, publishingRows, withAddressLock } from './publishLock';
 import { authorSlug, siteOrigin, publicSite, slugFromUrl } from '../siteConnector';
 import { publishPost, updatePost, seoSlug, uploadImage, freeSlug, searchPosts, postBySlug, postStatus, siteConfigured, SITE_NOT_SET_UP } from '../site';
 import { plannedSlug } from '../plannedSlug';
@@ -432,10 +432,7 @@ async function publishRowOnce(row, now, verify) {
     if (!found?.id) throw new Error(`Refresh target not found: ${row.refresh_url}`);
     post = await updatePost(found.id, { title: checked.title, contentHtml: html, excerpt: checked.meta_description, metaDescription: checked.meta_description, focusKeyphrase: row.main_keyword, status: 'publish' });
   } else {
-    const fields = { title: checked.title, contentHtml: html, excerpt: checked.meta_description, featuredImageUrl: cover?.url, featuredImageAlt: cover ? coverAlt(checked) : undefined, status: 'publish', slug: await plannedSlug({ keyword: row.main_keyword, title: checked.title, draftId: checked.id, ownPostId: checked.wp_post_id }), metaDescription: checked.meta_description, focusKeyphrase: row.main_keyword, authorName };
-    // A live post already at the planned address is left alone: the new post gets -2.
-    const freed = await freeSlug(fields.slug, checked.wp_post_id).catch(() => null);
-    if (freed?.liveHolder) await activity.log('site.address_taken', { entityType: 'draft', entityId: checked.id, details: `"${checked.title}": /${fields.slug}/ is already a live post (${freed.liveHolder.link}), so the new post gets another address.` });
+    const fields: any = { title: checked.title, contentHtml: html, excerpt: checked.meta_description, featuredImageUrl: cover?.url, featuredImageAlt: cover ? coverAlt(checked) : undefined, status: 'publish', slug: undefined as string | undefined, metaDescription: checked.meta_description, focusKeyphrase: row.main_keyword, authorName };
     // Sent to the website earlier as a draft (from Drafts & Review): publish that post, not a second copy.
     // Only "not on the website" (404) means it is gone; any other failure stops this publish (it is
     // tried again on a later run), so a post that could not be read is never copied.
@@ -449,7 +446,17 @@ async function publishRowOnce(row, now, verify) {
       if (first) await notify(`Blog held: ${row.title}`, why).catch(() => {});
       return 'held';
     }
-    post = existing ? await updatePost(checked.wp_post_id, fields) : await publishPost(fields);
+    if (existing) post = await updatePost(checked.wp_post_id, fields);
+    else {
+      // Address chosen and post created under the address lock: no other blog takes the same address meanwhile.
+      post = await withAddressLock(async () => {
+        fields.slug = await plannedSlug({ keyword: row.main_keyword, title: checked.title, draftId: checked.id, ownPostId: checked.wp_post_id });
+        // A live post already at the planned address is left alone (plannedSlug skips taken addresses).
+        const freed = await freeSlug(fields.slug, checked.wp_post_id).catch(() => null);
+        if (freed?.liveHolder) await activity.log('site.address_taken', { entityType: 'draft', entityId: checked.id, details: `"${checked.title}": /${fields.slug}/ is already a live post (${freed.liveHolder.link}), so the new post gets another address.` });
+        return publishPost(fields);
+      });
+    }
   }
   await prisma.drafts.update({
     where: { id: checked.id },
