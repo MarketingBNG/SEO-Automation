@@ -55,7 +55,11 @@ export async function GET(req: NextRequest, { params }: Ctx) {
   const planned_url =
     found.wp_post_url ||
     `${site}/${await plannedSlug({ keyword: kwForUrl, title: found.title, draftId: nid, ownPostId: found.wp_post_id }).catch(() => seoSlug(kwForUrl))}/`;
-  return NextResponse.json({ ...row, text_hash: wordsHash(found), facts, schedule, planned_url, cover_alt_shown: coverAlt(found), author_options: await authorNames(), checklist: await checklistState(found) }, { status: 200 });
+  // The banner text editor starts from the words the house design would use (white, gold, byline).
+  const { splitTitle } = await import('@/lib/cover');
+  const split = splitTitle(found.title || row.keyword || '');
+  const banner_text = { white: split.white, gold: split.gold, byline: sched?.author || found.author || '' };
+  return NextResponse.json({ ...row, banner_text, text_hash: wordsHash(found), facts, schedule, planned_url, cover_alt_shown: coverAlt(found), author_options: await authorNames(), checklist: await checklistState(found) }, { status: 200 });
 }
 
 export async function PATCH(req: NextRequest, { params }: Ctx) {

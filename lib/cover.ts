@@ -40,7 +40,9 @@ async function fontText(markup: string, font: string, family: string, width: num
 
 // byline: "By <author>" under the title (makeCover). The title is made smaller until title, gold line
 // and byline all fit, so a long title never runs into the byline.
-export async function composeCover(photo: Buffer, title: string, opts: { png?: boolean; gold?: string; byline?: string | null } = {}): Promise<Buffer> {
+// split: the exact white and gold words a person typed in the banner text editor (Drafts & Review),
+// used as given instead of splitting the title.
+export async function composeCover(photo: Buffer, title: string, opts: { png?: boolean; gold?: string; byline?: string | null; split?: { white: string; gold: string } } = {}): Promise<Buffer> {
   const base = await sharp(photo).resize(W, H, { fit: 'cover', position: 'attention' }).modulate({ saturation: 1.05 }).toBuffer();
   const shade = Buffer.from(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">
@@ -63,7 +65,7 @@ export async function composeCover(photo: Buffer, title: string, opts: { png?: b
       <rect x="${cell * 12}" y="${cell * 12}" width="${cell + 1}" height="${cell + 1}" fill="${GOLD}" fill-opacity="0.14"/>
     </svg>`
   );
-  const { white, gold } = splitTitle(title, opts.gold);
+  const { white, gold } = opts.split ? { white: opts.split.white.trim(), gold: opts.split.gold.trim() } : splitTitle(title, opts.gold);
   const by = opts.byline ? await fontText(`<span foreground="#C9D1E8">By ${esc(opts.byline)}</span>`, REGULAR, 'Schibsted Grotesk', 700, 110) : null;
   const byH = by ? (await sharp(by).metadata()).height || 30 : 0;
   let size = title.length > 70 ? 230 : title.length > 45 ? 270 : 320;
@@ -93,6 +95,9 @@ export async function composeCover(photo: Buffer, title: string, opts: { png?: b
 }
 
 
+// The number of background designs makeCover has (the banner text editor offers each one).
+export const COVER_DESIGNS = 5;
+
 // Without a photo: a deep navy background with a soft city skyline, in the same design, plus the
 // author. No API, so it is always available and looks the same on every server.
 // variant (0 = the usual navy; "Try another design" counts up): another background colour, glow
@@ -104,7 +109,7 @@ const PALETTES: [string, string][] = [
   ['#25282F', '#101216'],
   ['#1F3A2C', '#0B1A12'],
 ];
-export async function makeCover(title: string, author?: string | null, variant = 0, main?: string): Promise<Buffer> {
+export async function makeCover(title: string, author?: string | null, variant = 0, main?: string, split?: { white: string; gold: string }): Promise<Buffer> {
   const v = Math.max(0, Math.floor(Number(variant) || 0));
   const [from, to] = PALETTES[v % PALETTES.length];
   const glowX = [0.82, 0.7, 0.9, 0.6][v % 4];
@@ -130,7 +135,7 @@ export async function makeCover(title: string, author?: string | null, variant =
   // The words a person chose to make bold (the start of the title): the rest of the title goes gold.
   const m = String(main || '').trim();
   const gold = m && m.length < title.length && title.toLowerCase().startsWith(m.toLowerCase()) ? title.slice(m.length).replace(/^[\s:,\u2013-]+/, '') : undefined;
-  return composeCover(base, title, { png: true, gold, byline: author || null });
+  return composeCover(base, title, { png: true, gold, byline: author || null, split });
 }
 
 // The cover's alt text: what the person wrote, else the title (never empty, so Google always has

@@ -24,6 +24,7 @@ import { useRole } from '@/hooks/use-role';
 import { useSiteStatus } from '@/hooks/use-site-status';
 import DraftChanges from '@/components/shared/draft-changes';
 import { PostMyBlog } from '@/components/shared/post-my-blog';
+import { BannerEditor } from '@/components/shared/banner-editor';
 import { BannerDesigner } from '@/components/shared/banner-designer';
 
 export { PeopleAlsoAskList };
@@ -721,6 +722,35 @@ function DraftEditor({ draftId, onClose, onChange, reloadKey = 0 }: { draftId: a
               </Button>
             )}
           </div>
+          {!draft.wp_post_url && (
+            <div className="mt-3">
+              <div className="mb-1 text-sm text-muted-foreground">Change the banner's words or cover old text by hand (no AI). The edited banner replaces this one; check it and tick "Banner checked" before publishing.</div>
+              <BannerEditor
+                currentUrl={`/api/drafts/${draft.id}/cover?v=${encodeURIComponent(draft.updated_at || '')}`}
+                defaults={{ white: draft.banner_text?.white || '', gold: draft.banner_text?.gold || '', byline: draft.banner_text?.byline || '', design: 0 }}
+                disabled={saving}
+                makeText={async (t) => {
+                  const res = await fetch(`/api/drafts/${draft.id}/cover`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'text', ...t }) });
+                  const j = await res.json().catch(() => ({}));
+                  if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
+                  return j;
+                }}
+                saveEdited={async (image) => {
+                  const res = await fetch(`/api/drafts/${draft.id}/cover`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'edited', image }) });
+                  const j = await res.json().catch(() => ({}));
+                  if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
+                  return j;
+                }}
+                choose={async (key) => {
+                  const res = await fetch(`/api/drafts/${draft.id}/cover`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'use', key }) });
+                  const j = await res.json().catch(() => ({}));
+                  if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
+                  setMessage('Edited banner saved. Check it, then tick "Banner checked" in the publish checklist.');
+                  loadDraft(false);
+                }}
+              />
+            </div>
+          )}
           {!draft.wp_post_url && draft.kind !== 'article' && (
             <div className="mt-3">
               <div className="mb-1 text-sm text-muted-foreground">Design a banner: see it first, then keep it. Publishing uses the banner you choose.</div>
