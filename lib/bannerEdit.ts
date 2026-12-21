@@ -21,7 +21,7 @@ const clean = (v: unknown, max: number) => String(v ?? '').replace(/[\u0000-\u00
 export type BannerText = { white: string; gold: string; byline: string; design: number };
 
 // What the text editor sends, checked: the white words are needed; gold words and byline may be empty.
-export function bannerTextFrom(body: any): BannerText | { error: string } {
+export function bannerTextFrom(body: Record<string, unknown> | null | undefined): BannerText | { error: string } {
   const white = clean(body?.white, 90);
   const gold = clean(body?.gold, 90);
   const byline = clean(body?.byline, 60);

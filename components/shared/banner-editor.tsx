@@ -114,7 +114,6 @@ export function BannerEditor({
   // ---- Edit text ----
   const [t, setT] = useState<BannerTextAsk>(defaults);
   const [preview, setPreview] = useState<Made | null>(null);
-  useEffect(() => setT(defaults), [defaults.white, defaults.gold, defaults.byline]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function run(fn: () => Promise<void>) {
     setBusy(true);
@@ -216,7 +215,14 @@ export function BannerEditor({
       // The colour of the banner at that spot (with nothing drawn over it), for a box that blends in.
       const ctx = ctx2d();
       draw(ctx, base, [], null);
-      const [r, g, b] = ctx.getImageData(Math.round(p.x), Math.round(p.y), 1, 1).data;
+      // The middle value of a small area, so a thin grid line or edge under the click is ignored.
+      const R = 12;
+      const x0 = Math.max(0, Math.min(W - 2 * R, Math.round(p.x) - R));
+      const y0 = Math.max(0, Math.min(H - 2 * R, Math.round(p.y) - R));
+      const px = ctx.getImageData(x0, y0, 2 * R, 2 * R).data;
+      const ch: number[][] = [[], [], []];
+      for (let i = 0; i < px.length; i += 4) for (let k = 0; k < 3; k++) ch[k].push(px[i + k]);
+      const [r, g, b] = ch.map((v) => v.sort((a, z) => a - z)[v.length >> 1]);
       draw(ctx, base, layers, selected);
       setPicking(false);
       update({ color: `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}` });
@@ -265,7 +271,16 @@ export function BannerEditor({
 
   if (!open) {
     return (
-      <Button variant="outline" disabled={disabled} onClick={() => setOpen(true)}>
+      <Button
+        variant="outline"
+        disabled={disabled}
+        onClick={() => {
+          // Each opening starts from the blog's current title and author.
+          setT(defaults);
+          setPreview(null);
+          setOpen(true);
+        }}
+      >
         <Type />
         Edit banner
       </Button>
@@ -299,7 +314,7 @@ export function BannerEditor({
             <Input value={t.gold} maxLength={90} onChange={(e) => setT({ ...t, gold: e.target.value })} />
           </label>
           <label className="block text-sm">
-            Byline ("By ..." under the title, may be empty)
+            Byline (&quot;By ...&quot; under the title, may be empty)
             <Input value={t.byline} maxLength={60} onChange={(e) => setT({ ...t, byline: e.target.value })} />
           </label>
           <div className="flex flex-wrap items-center gap-2 text-sm">

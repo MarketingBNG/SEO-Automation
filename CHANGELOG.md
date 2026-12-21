@@ -5,6 +5,7 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 affects most: writer, fact-check, ops, seo, publisher, social.
 
 ## 2026-12-21
+- (writer) Banner editing by hand in Drafts & Review (Edit banner, next to the cover), with no AI and no credits. Edit text: the house banner redrawn with your own white words, gold words, byline and one of 5 backgrounds. Edit picture: works on any banner (Social Media, photo, uploaded): a box covers old text (Pick colour matches it to the banner), new text goes on top in the banner font, drag to move and resize, undo. Save as banner makes it the draft's banner and resets the "Banner checked" tick, so a person checks it before publishing. Blogs already on the website keep their banner.
 - (publisher) Blog addresses are now unique per blog: before an address is suggested or used, it is checked against every post on the website, every blog already sent there, and the addresses of older blogs still in the pipeline. Blogs that share a main keyword (for example several NRI tax filing in India blogs) no longer get the same URL; the first keeps /nri-tax-filing-india/, later ones get the keyword plus words from their own title (/nri-tax-filing-india-common-mistakes/). The "What goes live" address shows the same unique URL. Live posts keep their address. Blogs published at the same moment (calendar and a person, or two people) choose their address one at a time, so they cannot both take the same free address.
 
 ## 2026-12-19
