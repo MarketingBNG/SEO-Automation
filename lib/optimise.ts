@@ -14,6 +14,8 @@ import { sqlNow } from './time';
 
 const running = new Set<number>();
 export const isOptimising = (draftId: number) => running.has(draftId);
+// How many optimisations run right now (the automatic optimise keeps this small, lib/autoOptimise.ts).
+export const optimisingCount = () => running.size;
 const words = (html: string) => String(html || '').replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length;
 
 export async function startOptimise(draftId: number, actor?: string | null) {

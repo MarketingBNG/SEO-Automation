@@ -5,6 +5,7 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 affects most: writer, fact-check, ops, seo, publisher, social.
 
 ## 2026-12-21
+- (writer) Optimise for SEO now runs by itself: every blog waiting for review (Drafts & Review, pending review) gets the same optimisation the button runs, within about 15 minutes, so nobody has to press it. Each blog once (a failed run is tried once more, then left for a person), at most 2 at a time, oldest first. It waits while AI work is paused or in Testing mode, and never touches approved, live or LinkedIn-article blogs. Uses AI credits like the button (about $2 to $4 per blog). The button stays for running it again after big changes. Off switch: setting auto_optimise = off.
 - (publisher) Blog addresses are now unique per blog: before an address is suggested or used, it is checked against every post on the website, every blog already sent there, and the addresses of older blogs still in the pipeline. Blogs that share a main keyword (for example several NRI tax filing in India blogs) no longer get the same URL; the first keeps /nri-tax-filing-india/, later ones get the keyword plus words from their own title (/nri-tax-filing-india-common-mistakes/). The "What goes live" address shows the same unique URL. Live posts keep their address. Blogs published at the same moment (calendar and a person, or two people) choose their address one at a time, so they cannot both take the same free address.
 
 ## 2026-12-19

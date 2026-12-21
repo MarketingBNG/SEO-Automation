@@ -92,6 +92,7 @@ export default function DraftChanges({ draftId, stamp, canEdit, dirty, published
           </Button>
         )}
       </div>
+      {!published && <p className="mt-1 text-xs text-muted-foreground">Optimise for SEO runs by itself on every blog in review (within about 15 minutes), so there is no need to press it. Press it only to run it again after big changes.</p>}
       <p className="mt-1 text-xs text-muted-foreground">Every edit, Word upload, optimisation and restore is recorded with what changed and how much. The writer learns from the team&apos;s edits every day.</p>
       {msg && <p className={`mt-2 text-xs ${msg.startsWith('Error') ? 'text-destructive' : 'text-emerald-700 dark:text-emerald-400'}`}>{msg}</p>}
       {changes === null ? (

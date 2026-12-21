@@ -4,6 +4,7 @@
 //    rank check; each step has its own once-a-day guard where needed),
 //  - Mondays: plan vs actual (once per Monday),
 //  - daily: a new strategy is generated when none covers the coming 3 days (it still needs approval).
+//  - every 15 minutes: Optimise for SEO on blogs waiting for review, each once (lib/autoOptimise.ts),
 //  - every 15 minutes: the sweep of runs left stuck by a killed process (lib/sweep.ts),
 //  - daily after 03:00 UTC: the writing skill's 15-day refresh check (lib/skillAutoRefresh.ts),
 // so none of these needs a Coolify Scheduled Task.
@@ -70,6 +71,11 @@ async function tick() {
   // Blogs not yet on the website get their banner by themselves (made in the Social Media dashboard).
   const { fillMissingCovers } = await import('./coverPhoto');
   await fillMissingCovers().catch((e: any) => console.error('Scheduler: banners failed:', e.message));
+
+  // Blogs waiting for review are optimised for SEO, AEO and GEO by themselves (the "Optimise for SEO"
+  // button's work), each once, a couple at a time. Waits while AI work is paused or in Testing mode.
+  const { autoOptimiseDrafts } = await import('./autoOptimise');
+  await autoOptimiseDrafts().catch((e: any) => console.error('Scheduler: automatic optimise failed:', e.message));
 
   // Topics: once a day after 10:00 IST.
   const { topicsTick } = await import('./topics');
