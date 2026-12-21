@@ -1,5 +1,15 @@
 import { guarded, cacheGet, cachePut, reportBlock, reportOk, EngineBlocked } from './guard';
 import { resolveProxyUrl, buildOpenSerpHeaders, quarantineProxy, clearProxyQuarantine, getActiveProxyCount } from './webshareProxy';
+
+function proxyLaneKey(proxyUrl: string): string | undefined {
+  if (!proxyUrl) return undefined;
+  try {
+    const u = new URL(proxyUrl);
+    return `${u.hostname}:${u.port || 'default'}`;
+  } catch {
+    return proxyUrl.replace(/:\/\/([^:@]+):([^@]+)@/, '://$1:***@').slice(0, 48);
+  }
+}
 // Module 1: thin client for a self-hosted OpenSerp server (openserp/, github.com/karust/openserp).
 // No API key and no per-search billing. Set OPENSERP_URL (default http://127.0.0.1:7000) and, when the
 // server sits behind a proxy pool, OPENSERP_PROXY_URL (sent as a header, see openserp/docs/openapi.yaml).
@@ -71,6 +81,7 @@ export async function search(engine: Engine, text: string, o: SearchOpts = {}): 
       proxy = await proxyFor(o.region, engine);
       const headers: Record<string, string> = { ...buildOpenSerpHeaders(proxy) };
 
+      const lane = engine === 'google' ? proxyLaneKey(proxy) : undefined;
       const res = await guarded(engine, async () => {
         const resp = await fetch(`${base()}/${engine}/search?${q}`, { headers, signal: AbortSignal.timeout(o.timeoutMs ?? 120000) });
         const json: any = await resp.json().catch(() => ({}));
