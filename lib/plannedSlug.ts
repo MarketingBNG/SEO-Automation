@@ -35,41 +35,53 @@ export function slugCandidates(keyword: string, title: string): string[] {
 
 const PIPELINE = ['in_progress', 'pending_review', 'approved'];
 
-// Every address another dashboard blog holds (sent to the website) or reserves (older, in the pipeline).
-async function dashboardAddresses(draftId: number | null): Promise<Set<string>> {
-  const notMe = draftId != null ? { id: { not: draftId } } : {};
-  const [sent, older] = await Promise.all([
-    prisma.drafts.findMany({ where: { wp_post_url: { not: null }, ...notMe }, select: { wp_post_url: true } }),
-    prisma.drafts.findMany({
-      where: { status: { in: PIPELINE }, wp_post_url: null, kind: 'blog', ...(draftId != null ? { id: { lt: draftId } } : {}) },
-      select: { id: true, title: true, keyword: { select: { keyword: true } } },
-    }),
-  ]);
-  const used = new Set<string>();
-  for (const d of sent) {
-    const s = slugFromUrl(d.wp_post_url || '');
-    if (s) used.add(s);
-  }
-  if (older.length) {
-    const scheds = await prisma.blog_schedule.findMany({ where: { draft_id: { in: older.map((d) => d.id) } }, select: { draft_id: true, main_keyword: true } });
-    const kwOf = new Map(scheds.map((s) => [s.draft_id, s.main_keyword]));
-    for (const d of older) {
-      for (const s of slugCandidates(String(kwOf.get(d.id) || d.keyword?.keyword || d.title || ''), String(d.title || ''))) used.add(s);
-    }
-  }
-  return used;
-}
-
-export async function plannedSlug({ keyword, title, draftId = null, ownPostId = null }: { keyword?: string | null; title?: string | null; draftId?: number | null; ownPostId?: number | null }): Promise<string> {
-  const used = await dashboardAddresses(draftId);
-  const free = async (slug: string) => {
-    if (used.has(slug)) return false;
-    const onSite = await postBySlug(slug);
-    return !onSite || (ownPostId != null && onSite.id === ownPostId);
-  };
-  const options = slugCandidates(String(keyword || ''), String(title || ''));
+// The first free address from a blog's options, then -2, -3 on its last option.
+async function pick(options: string[], free: (slug: string) => Promise<boolean>): Promise<string> {
   for (const s of options) if (await free(s)) return s;
   const last = options[options.length - 1] || 'blog';
   for (let n = 2; n < 50; n++) if (await free(`${last}-${n}`)) return `${last}-${n}`;
   throw new Error(`No free address found for /${last}/ on the website.`);
+}
+
+export async function plannedSlug({ keyword, title, draftId = null, ownPostId = null }: { keyword?: string | null; title?: string | null; draftId?: number | null; ownPostId?: number | null }): Promise<string> {
+  const mine = slugCandidates(String(keyword || ''), String(title || ''));
+  const notMe = draftId != null ? { id: { not: draftId } } : {};
+
+  // 1 + 2: addresses already used by another dashboard blog that was sent to the website.
+  const used = new Set<string>();
+  const sent = await prisma.drafts.findMany({ where: { wp_post_url: { not: null }, ...notMe }, select: { wp_post_url: true } });
+  for (const d of sent) {
+    const s = slugFromUrl(d.wp_post_url || '');
+    if (s) used.add(s);
+  }
+  // Website posts, read once per address.
+  const onSite = new Map<string, Awaited<ReturnType<typeof postBySlug>>>();
+  const siteHolder = async (slug: string) => {
+    if (!onSite.has(slug)) onSite.set(slug, await postBySlug(slug));
+    return onSite.get(slug);
+  };
+  const freeFor = (own: number | null) => async (slug: string) => {
+    if (used.has(slug)) return false;
+    const p = await siteHolder(slug);
+    return !p || (own != null && p.id === own);
+  };
+
+  // 3: older blogs in the pipeline that compete for the same addresses get theirs first, oldest
+  // first, exactly as they would at publishing (their -2 included); each one's address is reserved.
+  const older = await prisma.drafts.findMany({
+    where: { status: { in: PIPELINE }, wp_post_url: null, kind: 'blog', ...(draftId != null ? { id: { lt: draftId } } : {}) },
+    orderBy: { id: 'asc' },
+    select: { id: true, title: true, wp_post_id: true, keyword: { select: { keyword: true } } },
+  });
+  if (older.length) {
+    const scheds = await prisma.blog_schedule.findMany({ where: { draft_id: { in: older.map((d) => d.id) } }, select: { draft_id: true, main_keyword: true } });
+    const kwOf = new Map(scheds.map((s) => [s.draft_id, s.main_keyword]));
+    const mineSet = new Set(mine);
+    for (const d of older) {
+      const theirs = slugCandidates(String(kwOf.get(d.id) || d.keyword?.keyword || d.title || ''), String(d.title || ''));
+      if (!theirs.some((s) => mineSet.has(s))) continue; // a different topic: no clash possible
+      used.add(await pick(theirs, freeFor(d.wp_post_id ?? null)));
+    }
+  }
+  return pick(mine, freeFor(ownPostId));
 }
