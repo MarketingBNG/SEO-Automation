@@ -111,13 +111,13 @@ export async function search(engine: Engine, text: string, o: SearchOpts = {}): 
         }
 
         clearProxyQuarantine(proxy);
-        reportOk(engine);
+        reportOk(engine, lane);
         const out: SerpResponse = { engine, results, features: (json.serp_features || []) as Feature[], ads };
         if (isUnrelatedSerp(text, results)) { out.unrelated = true; return { kind: 'ok' as const, out }; }
         if (engine === 'google' && results.length < 8) { out.incomplete = true; return { kind: 'ok' as const, out }; }
         cachePut(key, out);
         return { kind: 'ok' as const, out };
-      });
+      }, lane ? { lane } : undefined);
 
       if (res.kind === 'ok') return res.out;
       lastError = res.error;
