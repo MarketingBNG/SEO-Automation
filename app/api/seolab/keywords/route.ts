@@ -32,8 +32,8 @@ export async function GET() {
     // 1. blog calendar keywords whose post is coming (soonest publish date first; up to 2 days past still counts)
     // 2. the strategy's priority keywords, in the strategy's own score order
     // 3. calendar keywords whose post is older
-    // At most LAB_DAILY_KEYWORDS (default 30) a run. Terms (the costly part) are fetched only for keywords
-    // whose blog is due within LAB_TERMS_DAYS_AHEAD days (default 14): termsKeywords.
+    // At most LAB_DAILY_KEYWORDS (default 30) a run. Terms (termsKeywords): every keyword whose Google page the rank
+    // check saved (no proxy data), plus those whose blog is due within LAB_TERMS_DAYS_AHEAD days (default 14).
     const now = Date.now();
     const clean = (k: unknown) => String(k || '').toLowerCase().trim();
     const at = (d: unknown) => { const t = Date.parse(String(d || '').replace(' ', 'T') + 'Z'); return Number.isFinite(t) ? t : NaN; };
@@ -53,7 +53,6 @@ export async function GET() {
     const kept = keywords.filter((_, i) => keptFlags[i]);
     const perDay = Math.max(0, Number(process.env.LAB_TERMS_PER_DAY ?? 5));
     const fill = due.length ? [] : keywords.filter((k) => !kept.includes(k)).slice(0, perDay);
-    const termsKeywords = [...new Set<string>([...due, ...kept, ...fill])];
     // The per-blog context production's autopilot gives the writer for a calendar blog (lib/strategy/autopilot.ts
     // writeDraft: planned title, channels, the pillar this blog serves, refresh URL), word for word, so each lab
     // prompt carries the same pillar split (40% Visibility / 30% Traction / 30% Conversion) the strategy planned.
@@ -69,6 +68,9 @@ export async function GET() {
     // the Prompts list marks the others "data incomplete" for every role, without sending anyone the raw SERP.
     const saved = new Set((await listSerpSnapshots('IN').catch(() => [])).filter((x: any) => x.row && !x.row.error).map((x: any) => String(x.keyword).toLowerCase().trim()));
     const haveSerp = keywords.filter((k) => saved.has(k));
+    // Terms of a keyword whose Google page 1 the rank check saved read that saved page (lib/openserp/terms.ts): no
+    // search and no proxy data, so they are always fetched, whether or not the keyword's blog is due soon.
+    const termsKeywords = [...new Set<string>([...due, ...kept, ...fill, ...haveSerp])];
     return NextResponse.json({ keywords, termsKeywords, keptTerms: kept, haveSerp, notes, source: fromLab ? 'lab strategy' : 'approved strategy (no lab strategy yet)', period: s.period });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
