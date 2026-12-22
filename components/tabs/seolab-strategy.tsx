@@ -96,6 +96,9 @@ export function LabStrategyCard() {
   const who = useRole();
   const isAdmin = who.role === 'admin';
   const [note, setNote] = useState('');
+  // Whether a new lab strategy may be built: not while a saved one covers the coming days (one a month; the server
+  // refuses it too). nextOn: the day the next one can be built.
+  const [due, setDue] = useState<{ due: boolean; nextOn: string | null } | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const load = async () => {
@@ -103,6 +106,7 @@ export function LabStrategyCard() {
       const j = await call('/api/seolab/strategy');
       setJob(j.job);
       setLatest(j.latest);
+      if (j.due) setDue(j.due);
       return j.job as Job;
     } catch (e: any) {
       setNote(String(e?.message || e));
@@ -164,7 +168,10 @@ export function LabStrategyCard() {
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
         <div className="flex flex-wrap items-center gap-2">
-          {isAdmin && <Button disabled={running} onClick={build}>{running ? 'Building…' : latest?.plan ? 'Build again' : 'Build strategy'}</Button>}
+          {isAdmin && (running || !due || due.due) && <Button disabled={running} onClick={build}>{running ? 'Building…' : latest?.plan ? 'Build again' : 'Build strategy'}</Button>}
+          {isAdmin && !running && due && !due.due && due.nextOn && (
+            <span className="text-xs text-muted-foreground">Next strategy: {new Date(`${due.nextOn}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })} (built by itself)</span>
+          )}
           {isAdmin && running && <Button variant="outline" onClick={stopBuild}>Stop</Button>}
           {running ? (
             <StatusTag tone="yellow" pulse>Building</StatusTag>

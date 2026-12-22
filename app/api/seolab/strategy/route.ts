@@ -5,7 +5,7 @@
 // never in production's strategy tables. The Claude call costs API credits like production's strategy (feature
 // 'seolab-strategy' on the AI credits page); in Testing mode it waits in the queue for Claude Code instead.
 import { NextResponse } from 'next/server';
-import { buildLabStrategy, latestLabStrategy } from '@/lib/seolab/strategy/prompt';
+import { buildLabStrategy, latestLabStrategy, labStrategyDue } from '@/lib/seolab/strategy/prompt';
 import { methodNotAllowed } from '../../_lib/http';
 
 export const runtime = 'nodejs';
@@ -18,7 +18,8 @@ const job = (): Job => (g.__seolabStrategyJob ||= { running: false, stage: '', p
 
 export async function GET() {
   const latest = await latestLabStrategy().catch(() => null);
-  return NextResponse.json({ job: job(), latest });
+  const due = await labStrategyDue().catch(() => null);
+  return NextResponse.json({ job: job(), latest, due });
 }
 
 export async function POST(req: Request) {
@@ -29,6 +30,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ job: j });
   }
   if (j.running) return NextResponse.json({ job: j });
+  // One build a month, as production: while a saved lab strategy covers the coming days, no new one is started, by
+  // anyone (it would spend the Claude credits again). The next one is built on its due day (daily cron or this button).
+  const due = await labStrategyDue();
+  if (!due.due) return NextResponse.json({ error: `This month's lab strategy is already built (${due.covering}). The next one can be built from ${due.nextOn}.`, job: j, due }, { status: 409 });
   const controller = new AbortController();
   g.__seolabStrategyAbort = controller;
   Object.assign(j, { running: true, stage: 'Starting', pct: 1, startedAt: new Date().toISOString(), finishedAt: null, error: null });

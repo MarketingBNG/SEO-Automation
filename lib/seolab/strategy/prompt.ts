@@ -188,13 +188,18 @@ export async function latestLabStrategy() {
 // Production's timing (lib/scheduler.ts): checked once a day, a new 30-day strategy is made when none covers the
 // coming 3 days. Here the lab's own saved strategies are checked the same way, so the lab builds its strategy on
 // the same day production makes a new one (production: first scheduler tick of the UTC day; the lab: its daily run).
-export async function labStrategyDue(now = new Date()) {
+// nextOn: the first day a new one is due (3 days before the saved one ends). Until then nothing builds one: not the
+// daily cron (scripts/seolab-daily.ts) and not the Build button (app/api/seolab/strategy refuses it).
+export async function labStrategyDue(now = new Date()): Promise<{ due: boolean; covering: string | null; nextOn: string | null }> {
   const soon = new Date(now.getTime() + 3 * 86400000).toISOString().slice(0, 10);
   for (const k of await kvKeys('strategy:')) {
     const s = (await kvGet<any>(k))?.value;
-    if (s?.window?.end && s.window.end >= soon) return { due: false, covering: s.period };
+    if (s?.window?.end && s.window.end >= soon) {
+      const nextOn = new Date(Date.parse(`${s.window.end}T00:00:00Z`) - 2 * 86400000).toISOString().slice(0, 10);
+      return { due: false, covering: s.period, nextOn };
+    }
   }
-  return { due: true, covering: null };
+  return { due: true, covering: null, nextOn: null };
 }
 
 // Production's model and web-search budget for the strategy (lib/strategy/generate.ts; not exported there).

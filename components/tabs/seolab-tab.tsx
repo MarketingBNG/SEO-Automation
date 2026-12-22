@@ -106,6 +106,27 @@ async function labFetch(url: string, init?: RequestInit): Promise<{ ok: boolean;
 // "Failed to fetch" means the browser lost the connection (server reload, network blip), not that the
 // search failed. Such a call is sent again once after 5 s; the server serves it from its cache if the
 // first attempt had finished, so nothing is paid twice.
+// Waits the run loop makes (the 10 s re-ask, the recovery wait). A browser slows the timers of a page it thinks is
+// idle (tab in the background, no mouse or keys for a while) to about once a minute, so the run crept and then
+// jumped ahead when the cursor moved. Timers inside a worker are not slowed that way, so the waits run there.
+let sleepWorker: Worker | null | undefined;
+const sleepWaiting = new Map<number, () => void>();
+let sleepSeq = 0;
+function bgSleep(ms: number): Promise<void> {
+  if (sleepWorker === undefined) {
+    try {
+      const src = 'onmessage=function(e){setTimeout(function(){postMessage(e.data.id)},e.data.ms)}';
+      sleepWorker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+      sleepWorker.onmessage = (e) => { const done = sleepWaiting.get(e.data); sleepWaiting.delete(e.data); done?.(); };
+    } catch {
+      sleepWorker = null;
+    }
+  }
+  if (!sleepWorker) return new Promise((r) => setTimeout(r, ms));
+  const id = ++sleepSeq;
+  return new Promise<void>((r) => { sleepWaiting.set(id, r); sleepWorker!.postMessage({ id, ms }); });
+}
+
 // A long Google check answers { pending: true } (HTTP 202) while it carries on, and Cloudflare may still cut a slow
 // answer (HTTP 524/504/502): the same request is sent again every 10 s, which waits on the same check on the server
 // (never a second search), for up to 30 minutes.
@@ -122,7 +143,7 @@ async function labFetchRetry(url: string, init?: RequestInit): Promise<{ ok: boo
       const dropped = e instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(msg);
       if (!(gateway || (dropped && lost++ < 1)) || Date.now() > until) throw e;
     }
-    await new Promise((r) => setTimeout(r, 10_000));
+    await bgSleep(10_000);
   }
 }
 
@@ -315,7 +336,19 @@ export default function SeoLabTab() {
   // One click does everything: load the approved strategy's priority keywords (no credits),
   // then SERPHouse clone (rank + SERP) -> Surfer clone (terms) -> one prompt per keyword.
   // Local maps are kept alongside React state so the later phases see the fresh data.
+  // While a run goes on, the screen is kept awake (Screen Wake Lock, where the browser has it), so the page is not
+  // put to sleep with the display and the next keyword starts on time. Released when the run ends.
   async function runAll() {
+    let lock: { release: () => Promise<void> } | null = null;
+    try { lock = await (navigator as any).wakeLock?.request('screen'); } catch { lock = null; }
+    try {
+      await runAllSteps();
+    } finally {
+      lock?.release().catch(() => {});
+    }
+  }
+
+  async function runAllSteps() {
     stop.current = false;
     let capped = false;
     const rankMap: Record<string, RankRow> = { ...ranks };
@@ -375,7 +408,7 @@ export default function SeoLabTab() {
     // A wait that the Stop button can interrupt.
     const wait = async (ms: number) => {
       const end = Date.now() + ms;
-      while (Date.now() < end && !stop.current) await new Promise((r) => setTimeout(r, 1000));
+      while (Date.now() < end && !stop.current) await bgSleep(1000);
     };
 
     let done = 0;
