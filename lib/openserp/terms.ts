@@ -27,8 +27,9 @@ export function countTerms(text: string): Map<string, number> {
 
 export type Term = { term: string; target_range: { min: number; max: number }; pages: number; avg: number };
 
-// A term counts when at least `minPages` of the pages use it. The range is the 25th to 75th percentile of its counts on those pages.
-export function buildTerms(pageTexts: string[], { minPages = Math.max(2, Math.ceil(pageTexts.length * 0.4)), top = 80 } = {}): Term[] {
+// A term counts when at least `minPages` of the pages use it (40%, at least 2, but never more than the pages read, so
+// terms come even from one or two pages). The range is the 25th to 75th percentile of its counts on those pages.
+export function buildTerms(pageTexts: string[], { minPages = Math.min(pageTexts.length, Math.max(2, Math.ceil(pageTexts.length * 0.4))), top = 80 } = {}): Term[] {
   const per = pageTexts.map(countTerms);
   const all = new Set<string>();
   per.forEach((m) => m.forEach((_, k) => all.add(k)));
@@ -253,16 +254,18 @@ export async function getTermsForKeyword(keyword: string, o: { pages?: number; r
   }
   // Google only, as production (Surfer reads Google's top pages): no other engine is searched.
   const firstOrder: Engine[] = googleAllowed() ? ['google'] : [];
-  for (const attempt of (got.size >= 3 || !firstOrder.length ? [] : [{ order: firstOrder }, { fresh: true, order: firstOrder }]) as { fresh?: boolean; order?: Engine[] }[]) {
+  // No minimum number of pages: the saved page's readable sites are enough, and a new Google search (proxy data) is
+  // made only when not one site of it could be read.
+  for (const attempt of (got.size >= 1 || !firstOrder.length ? [] : [{ order: firstOrder }, { fresh: true, order: firstOrder }]) as { fresh?: boolean; order?: Engine[] }[]) {
     const r = await searchFirst(keyword, { limit: 10, region: o.region ?? 'IN', fresh: attempt.fresh }, attempt.order);
     if (r.error) { lastError = r.error; continue; }
     // A page for another query is flagged unrelated by the client; its pages would only be read and thrown away.
     if (r.unrelated) { lastError = `${r.engine} answered with results for a different query`; continue; }
     await take(r.results, r.engine);
-    if (got.size >= 3) break;
+    if (got.size >= 1) break;
   }
   const withText = [...got.values()].slice(0, n);
-  if (withText.length < 3) throw new Error(lastError || `Only ${withText.length} ranking page(s) could be read for "${keyword}"; need at least 3`);
+  if (!withText.length) throw new Error(lastError || `No ranking page could be read for "${keyword}"`);
   const basedOn = usedEngines.size === 1 && usedEngines.has('google') ? 'google' : [...usedEngines].join('+');
   const result = { editorId: null, source: 'openserp', basedOn, pages: withText.map((x) => x.url), terms: buildTerms(withText.map((x) => x.extracted!.content!)) };
   await cachePut(termsKey, result);

@@ -83,6 +83,9 @@ const capText = (e?: string) => {
 // A failure the waiting cannot cure: something is missing or not set up, so it will read exactly
 // the same in 90 seconds. Recovery passes are for an engine that paused mid-run, not for these.
 const settingMissing = (e?: string) => !!e && /PROXY_REQUIRED|is not set|not set up|not configured|missing/i.test(e);
+// Google showed captchas to every home IP tried, so that country's searches rest for 10 minutes or more
+// (lib/openserp/client.ts). A 90 s recovery wait cannot cure it: asking again only reads "rests until ...".
+const restingAfterCaptcha = (e?: string) => !!e && /\brests? until|rest for a while|rests? for a while/i.test(e);
 
 // One reader for every /api/seolab/* call. The lab routes answer JSON, and on failure they answer
 // { error: "<message>" } with a plain string. readJsonResponse looks for error.message or message,
@@ -390,8 +393,18 @@ export default function SeoLabTab() {
     // the SAME run, after a wait that lets the engine's own recovery window pass. Same caps, same
     // pacing, same IP - this is patience, not evasion. Two extra passes at most.
     for (let pass = 1; pass <= 2 && !stop.current && !capped; pass++) {
-      const missing = list.filter((kw) => !rankMap[kw] || rankMap[kw].error);
-      if (!missing.length) break;
+      const failed = list.filter((kw) => !rankMap[kw] || rankMap[kw].error);
+      // Keywords that failed because the country rests after captchas are left for Retry / the next run: waiting 90 s
+      // and asking again would only read "rests until ..." twice before the terms step could start.
+      const missing = failed.filter((kw) => !restingAfterCaptcha(rankMap[kw]?.error));
+      if (!missing.length) {
+        if (failed.length) {
+          const until = failed.map((kw) => /until about ([^.;]+)/i.exec(rankMap[kw]?.error || '')?.[1]).find(Boolean);
+          setCurrentKw('');
+          setProgress(`${failed.length} keyword(s) not ranked: Google showed captchas, so India searches rest${until ? ` until about ${until}` : ' for a while'}. Press Retry on them after that; moving on to terms.`);
+        }
+        break;
+      }
       // Every one of them failed for the same reason, and it is a reason waiting cannot change.
       // Say so once and move on instead of sitting through two 90s passes for the same message.
       if (missing.every((kw) => settingMissing(rankMap[kw]?.error))) {
@@ -428,7 +441,9 @@ export default function SeoLabTab() {
           const row: TermsRow = { keyword: kw, terms: j.terms, pages: j.pages, error: labError(r) || undefined };
           termsMap[kw] = row;
           setTerms((p) => ({ ...p, [kw]: row }));
-          if (capHit(j.error)) { capped = true; setCapWhy(j.error); setProgress(`Search budget used up during terms; moving on with what is fetched (${tDone}/${list.length} done).`); break; }
+          // A keyword whose saved Google page had too few readable sites needs a new search, which the cap stops. The
+          // other keywords' terms come from their saved pages (no search, no proxy data), so the step goes on.
+          if (capHit(j.error)) { capped = true; setCapWhy(j.error); }
         } catch (e: any) {
           const row: TermsRow = { keyword: kw, error: String(e?.message || e) };
           termsMap[kw] = row;
