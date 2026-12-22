@@ -113,10 +113,11 @@ async function searchOnce(engine: Engine, text: string, o: SearchOpts = {}): Pro
   type Step = { done: SerpResponse } | { next: string };
   let tried = 0;
   let lastReason = '';
+  const restingLanes: string[] = [];
   for (const proxy of pool) {
     if (tried >= maxTries) break;
     const lane = proxyLane(proxy);
-    if (!(await isLanePaused(engine)) && (await isLanePaused(engine, lane))) continue; // this address is resting; the next one goes
+    if (!(await isLanePaused(engine)) && (await isLanePaused(engine, lane))) { restingLanes.push(lane); continue; } // this address is resting; the next one goes
     const headers = buildOpenSerpHeaders(proxy);
     if (!headers['X-Proxy-URL'] || !(await isWebshareProxy(proxy))) continue;
     tried++;
@@ -173,6 +174,17 @@ async function searchOnce(engine: Engine, text: string, o: SearchOpts = {}): Pro
     }
     if ('done' in step) return step.done;
     lastReason = step.next;
+  }
+  // Nothing was tried because every address is resting after a block: say so, and when they are back, instead of
+  // "tried 0 ... none answered", which read as if the addresses had been tried and failed.
+  if (!tried && restingLanes.length) {
+    const backAt = Math.min(...(await Promise.all(restingLanes.map((l) => lanePausedUntil(engine, l).catch(() => 0)))).filter((t) => t > Date.now()));
+    const at = Number.isFinite(backAt) ? new Date(backAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) + ' IST' : '';
+    return {
+      engine,
+      results: [],
+      error: `PROXY_ROTATION_EXHAUSTED: ${engine} blocked the ${o.region === 'IN' ? 'India' : o.region || 'default'} Webshare address${restingLanes.length > 1 ? 'es' : ''} earlier (captcha or 429), so ${restingLanes.length > 1 ? 'they rest' : 'it rests'}${at ? ` until about ${at}` : ' for a while'}. No search was made and no data was used; Retry after that.`,
+    };
   }
   return {
     engine,
