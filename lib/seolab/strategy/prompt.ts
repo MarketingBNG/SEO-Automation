@@ -142,10 +142,28 @@ Return ONLY JSON between ===JSON=== and ===END=== with this shape:
 const keyFor = (start: string) => `strategy:${start}`;
 const inputsKeyFor = (start: string) => `strategy-inputs:${start}`;
 
+// The Google checks a build's data step made, read from the saved data itself (inputs.serpFeatures). A build that
+// reused the saved data (Build again after a failed format step) searched nothing itself, so its own count was 0 and
+// the card showed "Google results: Not available" although the plan was built from those checks.
+type SerpSeen = { saved: number; live: number; missing: number; errors: string[] };
+function serpFromInputs(inputs: any): SerpSeen | null {
+  const sf = inputs?.serpFeatures;
+  if (!sf) return null;
+  const errors = (sf.rows || []).filter((r: any) => r?.error).map((r: any) => `${r.keyword} (${r.market}): ${r.error}`).slice(0, 10);
+  return { saved: Number(sf.checked) || 0, live: 0, missing: Number(sf.failed) || 0, errors };
+}
+const noneSeen = (g: any) => !g || !(Number(g.fromSaved) || Number(g.searched) || Number(g.failed));
+
 export async function latestLabStrategy() {
   const keys = await kvKeys('strategy:');
   if (!keys.length) return null;
-  return (await kvGet<any>(keys[keys.length - 1]))?.value ?? null;
+  const latest = (await kvGet<any>(keys[keys.length - 1]))?.value ?? null;
+  // Plans saved before this fix: their Google count comes from the data they were built from.
+  if (latest?.sources && latest.window?.start && noneSeen(latest.sources.serpClone)) {
+    const seen = serpFromInputs((await kvGet<any>(inputsKeyFor(latest.window.start)).catch(() => null))?.value);
+    if (seen) latest.sources.serpClone = { fromSaved: seen.saved, searched: seen.live, failed: seen.missing, errors: seen.errors };
+  }
+  return latest;
 }
 
 // Production's timing (lib/scheduler.ts): checked once a day, a new 30-day strategy is made when none covers the
@@ -183,7 +201,9 @@ async function runLabStrategy(window, { onProgress, signal }: { onProgress?: (la
   onProgress?.('Collecting real data from every connected tool', 3);
   // Frozen for the run like production's request: a resumed run sends the same data, so its saved answer is reused.
   const inputs = await frozenInput('seolab-strategy-inputs', () => gatherStrategyInputs({ onStep: async (l, f) => onProgress?.(l, Math.round(3 + 57 * f)) }));
-  const serpSeen = { ...serpStats, errors: [...serpStats.errors] };
+  // Counted in this run, or, when the data was reused from an earlier attempt (nothing searched now), from that data.
+  const ranNow = serpStats.saved + serpStats.live + serpStats.missing > 0;
+  const serpSeen: SerpSeen = (!ranNow && serpFromInputs(inputs)) || { ...serpStats, errors: [...serpStats.errors] };
 
   const { snapshot, rankings, ...rest } = inputs;
   const request = await frozenInput('seolab-strategy-request', async () => {
