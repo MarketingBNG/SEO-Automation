@@ -2,7 +2,8 @@
 // SEO LAB COPY of lib/strategy/inputs.ts gatherStrategyInputs (copied 2026-12-22, not imported). Differences:
 // SERPHouse is replaced by lib/seolab/labSerp.ts (saved snapshot, else the OpenSerp clone via Webshare IPs), the site
 // analysis is the lab copy, and competitors are filtered in code without the Claude API and without saving to
-// Settings. SE Ranking, Search Console, GA4, Zoho and the database are read exactly as production reads them.
+// Settings. SE Ranking, Search Console, GA4 and the database are read exactly as production reads them. Zoho CRM
+// (production's organic-leads signal) is left out: the lab does not read Zoho.
 // Collects the real numbers a strategy is built from. Every number carries its source and date
 // range; anything a tool could not return becomes "DATA MISSING: <metric>" instead of a guess.
 // Analytics and the month-end report are read, never rebuilt.
@@ -11,8 +12,6 @@ import { cachedPerformance } from '@/lib/performanceReport';
 import { gatherSnapshot } from '@/lib/seolab/strategy/snapshot';
 import { listSites, getSiteRankings, researchKeywords, getReferringDomainsCount, getBacklinkGap } from '@/lib/seranking';
 import { labSerp as liveSearch } from '@/lib/seolab/labSerp';
-import { getLeadSourceBreakdown } from '@/lib/zoho';
-import { hasStoredTokens } from '@/lib/zohoAuth';
 import * as settings from '@/lib/settings';
 import { gatherAiVisibility } from '@/lib/aiVisibility';
 import { metric, keywordKey, CRAWL_MAX_AGE_DAYS } from '@/lib/strategy/core';
@@ -183,17 +182,6 @@ export async function gatherStrategyInputs({ onStep }: any = {}) {
   // GEO trend from AI answers linking to us when SE Ranking has it; else AI assistant visits (GA4).
   const geoTrend = typeof chatNow === 'number' && typeof chatBefore === 'number' && chatBefore > 0 ? Math.round(((chatNow - chatBefore) / chatBefore) * 1000) / 10 : null;
 
-  // Zoho organic leads: signal only.
-  let leads = null;
-  try {
-    if (await hasStoredTokens()) {
-      const z = await limit(getLeadSourceBreakdown(), 2, 'Zoho CRM');
-      leads = z.bySource.filter((s) => /organic|seo|google|website|blog|search/i.test(s.source)).reduce((s, r) => s + r.total, 0);
-    }
-  } catch (e: any) {
-    out.missing.push(`Zoho leads (${e.message})`);
-  }
-
   out.lastMonth = {
     SEO: {
       clicks: seoClicks.now,
@@ -222,7 +210,6 @@ export async function gatherStrategyInputs({ onStep }: any = {}) {
       conversionRate: sxoConv.now,
       engagementTime: sxoTime.now,
     },
-    Signal: { organicLeads: metric(leads, 'Zoho CRM', 'all leads returned by Zoho (up to 1000)', 'organic leads') },
   };
 
   if (geoTrend !== null) {

@@ -1,7 +1,7 @@
 // @ts-nocheck -- builds the same untyped payload as production.
 // SEO Lab: the monthly strategy, built in parallel to production and never touching it.
 // The data comes from the lab copy of the strategy inputs (lib/seolab/strategy/inputs.ts: SE Ranking, Search Console,
-// GA4, Zoho and the database are the real tools; SERPHouse is replaced by the OpenSerp clone). The rest is production's
+// GA4 and the database are the real tools; SERPHouse is replaced by the OpenSerp clone; Zoho CRM is not read). The rest is production's
 // generateStrategy (lib/strategy/generate.ts), step for step: the same request to Claude through production's
 // callClaude (same model, effort and web-search budget, Testing mode and the credit pause respected, spend recorded
 // as feature 'seolab-strategy'), the same "write it out as JSON" retry, production's parseJson (with a lab repair for a small JSON slip, jsonRepair.ts), buildPlan and
@@ -49,8 +49,7 @@ All channels and all three pillars get real focus every month. The company name,
 pages and the service pages must win the top results for every related search: brand searches,
 service searches, and the questions buyers ask. Build the month around the pillars: about 40% of blogs
 mainly for Visibility, 30% for Traction and 30% for Conversion (buyer-intent topics that name a
-service, comparisons, costs, "how to choose", with a clear path to the service page). Organic leads
-and clients from Zoho CRM measure Conversion; use them when the data has them.
+service, comparisons, costs, "how to choose", with a clear path to the service page).
 
 ${guideForPrompt()}
 
@@ -92,7 +91,7 @@ DATA RULES (strict):
 
 ANALYSE EVERYTHING, THEN EXPLAIN (strict):
 - Read every number in the data (report, Search Console, GA4, Clarity, PageSpeed, SE Ranking, AI
-  visibility, Zoho leads) before choosing. In summary.reasoning.evidence give 4-8 data points, each as
+  visibility) before choosing. In summary.reasoning.evidence give 4-8 data points, each as
   "metric (source, period): value -> what it means for this month".
 - summary.reasoning.whyThisStrategy: why this strategy type and focus, in 3-6 plain sentences tied to the
   evidence. Name the trade-off (what we are not doing this month and why).
@@ -154,10 +153,30 @@ function serpFromInputs(inputs: any): SerpSeen | null {
 }
 const noneSeen = (g: any) => !g || !(Number(g.fromSaved) || Number(g.searched) || Number(g.failed));
 
+// The lab does not read Zoho CRM. Production's buildPlan always adds an "Organic leads (Zoho CRM)" signal row,
+// so it gets an empty one and the row is taken out of the plan afterwards. Data saved before this change
+// (a reused data step, or a plan already saved) loses its Zoho parts the same way.
+const isZoho = (x: unknown) => /zoho/i.test(String(x || ''));
+function dropZohoInputs(inputs: any) {
+  if (!inputs) return inputs;
+  if (inputs.lastMonth?.Signal) { const { Signal, ...lm } = inputs.lastMonth; inputs.lastMonth = lm; }
+  if (Array.isArray(inputs.missing)) inputs.missing = inputs.missing.filter((m: unknown) => !isZoho(m));
+  if (inputs.snapshot) { delete inputs.snapshot.zohoLeads; delete inputs.snapshot.zohoError; }
+  return inputs;
+}
+function dropZohoPlan(plan: any) {
+  if (plan && Array.isArray(plan.targets)) plan.targets = plan.targets.filter((t: any) => t?.channel !== 'Signal');
+  return plan;
+}
+
 export async function latestLabStrategy() {
   const keys = await kvKeys('strategy:');
   if (!keys.length) return null;
   const latest = (await kvGet<any>(keys[keys.length - 1]))?.value ?? null;
+  if (latest) {
+    dropZohoPlan(latest.plan);
+    if (Array.isArray(latest.missing)) latest.missing = latest.missing.filter((m: unknown) => !isZoho(m));
+  }
   // Plans saved before this fix: their Google count comes from the data they were built from.
   if (latest?.sources && latest.window?.start && noneSeen(latest.sources.serpClone)) {
     const seen = serpFromInputs((await kvGet<any>(inputsKeyFor(latest.window.start)).catch(() => null))?.value);
@@ -200,7 +219,7 @@ async function runLabStrategy(window, { onProgress, signal }: { onProgress?: (la
   resetSerpStats();
   onProgress?.('Collecting real data from every connected tool', 3);
   // Frozen for the run like production's request: a resumed run sends the same data, so its saved answer is reused.
-  const inputs = await frozenInput('seolab-strategy-inputs', () => gatherStrategyInputs({ onStep: async (l, f) => onProgress?.(l, Math.round(3 + 57 * f)) }));
+  const inputs = dropZohoInputs(await frozenInput('seolab-strategy-inputs', () => gatherStrategyInputs({ onStep: async (l, f) => onProgress?.(l, Math.round(3 + 57 * f)) })));
   // Counted in this run, or, when the data was reused from an earlier attempt (nothing searched now), from that data.
   const ranNow = serpStats.saved + serpStats.live + serpStats.missing > 0;
   const serpSeen: SerpSeen = (!ranNow && serpFromInputs(inputs)) || { ...serpStats, errors: [...serpStats.errors] };
@@ -283,7 +302,7 @@ async function runLabStrategy(window, { onProgress, signal }: { onProgress?: (la
   }
 
   onProgress?.('Filling numbers from data and validating', 85);
-  const plan = await buildPlan(ai, inputs, period, window);
+  const plan = dropZohoPlan(await buildPlan(ai, { ...inputs, lastMonth: { ...inputs.lastMonth, Signal: { organicLeads: null } } }, period, window));
   // Same "already used" list production checks against (read only).
   const used = new Set((await prisma.strategy_keywords.findMany({ select: { keyword_key: true } })).map((k) => k.keyword_key));
   for (const d of await prisma.drafts.findMany({ where: { status: 'published' }, select: { keyword: { select: { keyword: true } } } })) if (d.keyword?.keyword) used.add(keywordKey(d.keyword.keyword));

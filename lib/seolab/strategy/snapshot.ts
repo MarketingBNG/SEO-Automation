@@ -1,6 +1,7 @@
 // @ts-nocheck -- copy of untyped production code.
 // SEO LAB COPY of lib/seoStrategy.ts gatherSnapshot (copied 2026-12-22). Only difference: the site analysis is the
-// lab copy (./analysis), whose Google results come from the clone. Every other tool is the same real one.
+// lab copy (./analysis), whose Google results come from the clone, and Zoho CRM is not read. Every other tool is the
+// same real one.
 import prisma from '@/lib/prisma';
 import { gatherStrategyAnalysis } from '@/lib/seolab/strategy/analysis';
 import { gatherMonthlyMetrics } from '@/lib/monthlyMetrics';
@@ -9,8 +10,6 @@ import { getTopQueries } from '@/lib/searchConsole';
 import { getSummary, getTopLandingPages } from '@/lib/ga4';
 import { runPageSpeedCheck } from '@/lib/pagespeed';
 import { getInsights } from '@/lib/clarity';
-import { getLeadSourceBreakdown } from '@/lib/zoho';
-import { hasStoredTokens } from '@/lib/zohoAuth';
 import { siteOrigin } from '@/lib/siteConnector';
 // Pulls a snapshot from every currently-connected tool for the monthly SEO strategy. Each
 // source fails independently (a not-yet-connected or temporarily-down tool just gets skipped
@@ -87,14 +86,6 @@ async function gatherSnapshot({ onStep }: any = {}) {
       }
     })().catch((e: any) => {
       snapshot.technicalCrawlError = e.message;
-    }),
-
-    (async () => {
-      if (await hasStoredTokens()) {
-        snapshot.zohoLeads = await getLeadSourceBreakdown();
-      }
-    })().catch((e: any) => {
-      snapshot.zohoError = e.message;
     }),
   ]);
 
