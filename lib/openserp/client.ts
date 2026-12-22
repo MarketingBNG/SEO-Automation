@@ -155,7 +155,9 @@ async function searchOnce(engine: Engine, text: string, o: SearchOpts = {}): Pro
         await reportOk(engine, lane);
         const out: SerpResponse = { engine, results, features: (json.serp_features || []) as Feature[], ads };
         if (isUnrelatedSerp(text, results)) { out.unrelated = true; return { done: out }; } // flagged, not cached
-        if (engine === 'google' && results.length < 8) { out.incomplete = true; return { done: out }; } // short Google page: usable features, not cached
+        // A short Google page (ads, bank or map boxes push organic results off it) is what Google shows for the
+        // query, as SERPHouse would report it: kept and cached like any page. Marked incomplete and not cached, it
+        // was searched again on every pass and Retry, spending proxy data for the same short page.
         await cachePut(key, out);
         return { done: out };
       }, { lane });
@@ -230,12 +232,16 @@ async function googlePages(text: string, o: SearchOpts, key: object): Promise<Se
       results.push({ ...r, rank: results.length + 1 });
     }
     ads.push(...(page.ads ?? []));
-    if (page.results.length < 5) break; // Google has no more pages for this query
+    // Google has no more pages for this query. Page 1 is the exception: boxes can leave it short while page 2
+    // still has results, so page 2 is read once before deciding.
+    if (page.results.length < 5 && (start > 0 || page.results.length === 0)) break;
     if (results.some((r) => isStop(r.domain))) break; // the site is found: deeper pages cannot change its rank
   }
   const out: SerpResponse = { engine: 'google', results: results.slice(0, want), features, ads };
   if (isUnrelatedSerp(text, out.results)) { out.unrelated = true; return out; }
-  if (out.results.length < 8) { out.incomplete = true; return out; }
+  // Incomplete only when a page could not be fetched: a short SERP that Google itself ended is complete
+  // ("not in top 6"), as SERPHouse reports it, and is cached so it is not searched again.
+  if (partial && out.results.length < 8) { out.incomplete = true; return out; }
   if (!partial) await cachePut(key, out);
   return out;
 }
