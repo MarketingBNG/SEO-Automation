@@ -137,8 +137,7 @@ export default function SeoLabTab() {
   // Build prompt button): the one prompt this page makes.
   const [prompts, setPrompts] = useState<{ keyword: string }[]>([]);
   const who = useRole();
-  // The lab's full view: the admin, or a person given SEO Lab full access (Team & Roles, extra access).
-  const isAdmin = who.role === 'admin' || who.can('seolab.full');
+  const isAdmin = who.role === 'admin';
   // Per-keyword context from the strategy's blog calendar (planned title, channels, pillar), the same line
   // production's autopilot hands the writer; sent with every prompt of this page.
   const [kwNotes, setKwNotes] = useState<Record<string, string>>({});

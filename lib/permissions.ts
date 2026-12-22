@@ -42,11 +42,10 @@ export type Action =
   | 'manual.assign'
   | 'manual.do'
   | 'assistant.ask'
-  | 'blog.publish_now'
-  | 'seolab.full';
+  | 'blog.publish_now';
 
 const CAN: Record<Role, Action[]> = {
-  admin: ['settings.change', 'credits.view', 'credits.change', 'team.view', 'team.roles', 'reports.view', 'reports.download', 'strategy.approve', 'strategy.edit', 'content.work', 'website.change', 'manual.assign', 'manual.do', 'assistant.ask', 'blog.publish_now', 'seolab.full'],
+  admin: ['settings.change', 'credits.view', 'credits.change', 'team.view', 'team.roles', 'reports.view', 'reports.download', 'strategy.approve', 'strategy.edit', 'content.work', 'website.change', 'manual.assign', 'manual.do', 'assistant.ask', 'blog.publish_now'],
   manager: ['team.view', 'reports.view', 'strategy.approve', 'strategy.edit', 'content.work', 'website.change', 'manual.assign', 'manual.do', 'assistant.ask', 'blog.publish_now'],
   analyst: ['reports.view', 'reports.download', 'content.work', 'website.change', 'manual.do', 'assistant.ask'],
   user: ['manual.do', 'assistant.ask'],
@@ -56,7 +55,6 @@ const CAN: Record<Role, Action[]> = {
 export const ACTIONS = Object.keys({
   'settings.change': 1, 'credits.view': 1, 'credits.change': 1, 'team.view': 1, 'team.roles': 1, 'reports.view': 1, 'reports.download': 1, 'strategy.approve': 1,
   'strategy.edit': 1, 'content.work': 1, 'website.change': 1, 'manual.assign': 1, 'manual.do': 1, 'assistant.ask': 1, 'blog.publish_now': 1,
-  'seolab.full': 1,
 } satisfies Record<Action, 1>) as Action[];
 
 // What each action means, for the access screens.
@@ -76,7 +74,6 @@ export const ACTION_LABEL: Record<Action, string> = {
   'manual.do': 'Do tasks; approve, pause and reschedule calendar blogs',
   'assistant.ask': 'Use the assistant',
   'blog.publish_now': 'Publish a blog now (skip its slot)',
-  'seolab.full': 'SEO Lab: full access (Get keyword data, SERP data, build the lab strategy; the strategy uses AI credits)',
 };
 
 // The dashboard's pages (sidebar keys), for page access.
@@ -97,7 +94,7 @@ const HIDDEN_PAGES: Record<Role, string[]> = {
   manager: ['settings'],
   analyst: ['team', 'settings'],
   tester: ['team', 'seolab'],
-  user: ['sitecontent', 'keywords', 'topics', 'drafts', 'audit', 'renewal', 'revenue', 'overall', 'seo', 'aeo', 'geo', 'sxo', 'training', 'meetings', 'activity', 'learning', 'team', 'settings', 'seolab'],
+  user: ['sitecontent', 'keywords', 'topics', 'drafts', 'audit', 'renewal', 'revenue', 'overall', 'seo', 'aeo', 'geo', 'sxo', 'training', 'meetings', 'activity', 'learning', 'team', 'settings'],
 };
 
 // What a person can see and do: their role's access (the admin can change it per role), plus extra
@@ -127,12 +124,6 @@ export function allows(access: Access | null | undefined, grants: Grant[] | null
   const own = key.startsWith('page:') ? access?.pages.includes(key.slice(5)) : access?.actions.includes(key as Action);
   if (ADMIN_ONLY.includes(key as Action)) return !!own;
   return !!own || !!grants?.some((g) => g.key === key && live(g, now));
-}
-
-// The server's check for one request: the route's action, or, on any SEO Lab route, SEO Lab full access
-// (a person given it may use the whole lab, the writers' part included, without content work elsewhere).
-export function allowsRoute(access: Access | null | undefined, grants: Grant[] | null | undefined, action: Action, path: string, now = Date.now()): boolean {
-  return allows(access, grants, action, now) || (/^\/api\/seolab\//.test(path) && allows(access, grants, 'seolab.full', now));
 }
 
 export function can(role: Role | undefined | null, action: Action): boolean {
@@ -175,10 +166,11 @@ export function actionFor(method: string, path: string): Action | null {
     // Connecting an account (OAuth), raw Fireflies transcripts and paid live lookups from Settings.
     if (/^\/api\/(gbp|zoho)\/(auth-url|oauth-callback)|^\/api\/fireflies\/transcripts|^\/api\/(serphouse|pagespeed)\/check/.test(p)) return 'settings.change';
     // SEO Lab, the writers' part: this month's keywords, a keyword's blog prompt, its Retry (rank and terms for that
-    // keyword, within the guard's daily cap) and the lab strategy's plan: content work, like Write a blog.
-    if (/^\/api\/seolab\/(keywords|prompt|rank|terms|strategy)$/.test(p)) return 'content.work';
-    // The rest of SEO Lab (raw SERP data, the brief): the admin, or a person given SEO Lab full access.
-    if (/^\/api\/seolab\//.test(p)) return 'seolab.full';
+    // keyword, within the guard's daily cap) and the lab strategy's plan. Open to users, analysts and managers
+    // (manual.do, which every role has by default); the page itself is given as before, by page access.
+    if (/^\/api\/seolab\/(keywords|prompt|rank|terms|strategy)$/.test(p)) return 'manual.do';
+    // The rest of SEO Lab (raw SERP data, the brief, the Update strategy check): admin and tester.
+    if (/^\/api\/seolab\//.test(p)) return 'settings.change';
     return null;
   }
 
@@ -201,8 +193,8 @@ export function actionFor(method: string, path: string): Action | null {
   // authenticate with the SEB session cookie and are allowed through the proxy separately.
   if (/^\/api\/seb\//.test(p)) return null;
   if (/^\/api\/seranking\/topup/.test(p)) return 'settings.change';
-  // SEO Lab: building or stopping the lab strategy (a paid Claude call): the admin, or a person given SEO Lab full access.
-  if (/^\/api\/seolab\//.test(p)) return 'seolab.full';
+  // SEO Lab: building the lab strategy (a paid Claude call) is the admin's (settings.change: admin and tester).
+  if (/^\/api\/seolab\//.test(p)) return 'settings.change';
   // Post my blog: saving to Drafts is content work; posting live also needs blog.publish_now (checked
   // in lib/myBlog.ts, which knows whether the person asked to post or to save).
   if (/^\/api\/my-blog(\/banner)?$/.test(p)) return 'content.work';
@@ -280,7 +272,6 @@ export function deniedMessage(action: Action): string {
     'manual.do': 'Your role cannot do this task.',
     'assistant.ask': 'Your role cannot use the assistant.',
     'blog.publish_now': 'Only an admin or a manager can publish a blog straight away.',
-    'seolab.full': 'Only the admin, or a person given SEO Lab full access, can do this in SEO Lab.',
   };
   return what[action];
 }

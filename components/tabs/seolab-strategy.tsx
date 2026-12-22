@@ -94,8 +94,7 @@ export function LabStrategyCard({ source, onSource }: { source: 'approved' | 'la
   const [job, setJob] = useState<Job | null>(null);
   const [latest, setLatest] = useState<Latest | null>(null);
   const who = useRole();
-  // The lab's full view: the admin, or a person given SEO Lab full access (Team & Roles, extra access).
-  const isAdmin = who.role === 'admin' || who.can('seolab.full');
+  const isAdmin = who.role === 'admin';
   const [note, setNote] = useState('');
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -193,7 +192,7 @@ export function LabStrategyCard({ source, onSource }: { source: 'approved' | 'la
         {latest && s && (
           <>
             <p className="text-xs text-muted-foreground">
-              {latest.period} · built {when(latest.builtAt)}{who.role === 'admin' && typeof latest.costUsd === 'number' ? ` · API cost $${latest.costUsd.toFixed(2)}` : ''}
+              {latest.period} · built {when(latest.builtAt)}{isAdmin && typeof latest.costUsd === 'number' ? ` · API cost $${latest.costUsd.toFixed(2)}` : ''}
             </p>
             {/* Source status boxes: for the admin only */}
             {isAdmin && <div className="grid gap-3 md:grid-cols-2">
