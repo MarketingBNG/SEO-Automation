@@ -235,15 +235,18 @@ async function runLabStrategy(window, { onProgress, signal }: { onProgress?: (la
     let lastErr: any;
     const convertSystem = labStrategySystemPrompt(siteUrl);
     const convertMessages = [{ role: 'user', content: `${request.messages[0].content}\n\nYOUR RESEARCH NOTES FROM THE PREVIOUS STEP (use them, do not research again):\n${text.slice(-120000)}\n\nNow return ONLY the strategy as valid JSON between ===JSON=== and ===END===, in the exact shape from the instructions. No other text.` }];
-    const convertOpts = { ...opts, maxUses: 1, effort: 'high' };
+    // Lab only: the format step runs at low effort. Thinking shares the 32,000-token answer limit with the
+    // text, and at high effort it used most of it, so the strategy JSON came back cut off part-way (22 Dec 2026:
+    // the reply ended after about 17,000 characters). The research is already done; this step only writes it out.
+    const convertOpts = { ...opts, maxUses: 1, effort: 'low' };
     for (let attempt = 1; attempt <= 2 && !ai; attempt++) {
       if (signal?.aborted) throw new Error('Stopped by user');
       onProgress?.(`Turning the research into the strategy format (attempt ${attempt})`, 80);
       const convert = await callClaude(convertSystem, convertMessages, signal, convertOpts);
       try {
         ai = parseLabJson(convert.text).value;
-      } catch (e) {
-        lastErr = e;
+      } catch (e: any) {
+        lastErr = convert.stopReason === 'max_tokens' ? new Error(`the reply was cut off at the length limit; ${e?.message}`) : e;
       }
     }
     if (!ai) {
