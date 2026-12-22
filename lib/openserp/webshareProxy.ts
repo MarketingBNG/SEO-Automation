@@ -7,7 +7,6 @@ interface WebshareProxy {
   password?: string;
   proxy_address?: string;
   port?: number;
-  http_port?: number;
   ports?: { http?: number; socks5?: number };
   country_code?: string;
   valid?: boolean;
@@ -29,18 +28,31 @@ const cache: ProxyCache = {
 
 let rotateCursor = 0;
 
+function isValidProxyUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "invalid-proxy" || /:\s*port\b/i.test(trimmed)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return (parsed.protocol === "http:" || parsed.protocol === "https:" || parsed.protocol === "socks5:") && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 function parseProxyList(raw?: string): string[] {
   if (!raw) return [];
   return raw
     .split(",")
     .map((s) => s.trim())
-    .filter(Boolean);
+    .filter((u) => Boolean(u) && isValidProxyUrl(u));
 }
 
 function formatWebshareUrl(p: WebshareProxy): string | null {
   if (p.valid === false) return null;
   const host = p.proxy_address?.trim();
-  const port = p.ports?.http ?? p.port ?? p.http_port;
+  const port = p.port ?? p.ports?.http; // the v2 list answers "port"; "ports.http" kept for older shapes
   if (!host || !port) return null;
   const user = p.username ? encodeURIComponent(p.username) : "";
   const pass = p.password ? encodeURIComponent(p.password) : "";
@@ -105,88 +117,154 @@ function nextFromList(list: string[]): string | null {
   return list[idx];
 }
 
-const quarantinedProxies = new Map<string, number>();
-
-export function quarantineProxy(proxyUrl: string, ttlMs = 10 * 60_000): void {
-  if (!proxyUrl) return;
-  quarantinedProxies.set(proxyUrl, Date.now() + ttlMs);
-}
-
-export function clearProxyQuarantine(proxyUrl: string): void {
-  if (!proxyUrl) return;
-  quarantinedProxies.delete(proxyUrl);
-}
-
-function filterQuarantined(list: string[]): string[] {
-  const now = Date.now();
-  const active: string[] = [];
-  for (const u of list) {
-    const until = quarantinedProxies.get(u);
-    if (until && until > now) continue;
-    if (until) quarantinedProxies.delete(u);
-    active.push(u);
-  }
-  return active;
-}
 export async function resolveProxyUrl(region?: string, engine?: EngineName): Promise<string> {
   const cc = (region || "").trim().toUpperCase();
-  const allowFallbackAny = process.env.WEBSHARE_FALLBACK_ANY === "1";
+  const allowFallbackAny = process.env.WEBSHARE_FALLBACK_ANY !== "0";
 
-  // 1. Explicit comma-separated env overrides first
+  // Strict: every search leaves through a Webshare address, never this network.
+  // IN takes an Indian address first (OPENSERP_PROXY_IN, then Webshare IN); when the plan has none,
+  // it takes any Webshare address (the search still asks Google for region=IN). "" means no
+  // proxy at all, and client.search then refuses the search instead of going direct.
+  if (cc === "IN") {
+    const inEnv = nextFromList(parseProxyList(process.env.OPENSERP_PROXY_IN));
+    if (inEnv) return inEnv;
+    const ws = await fetchWebshareProxies();
+    void engine;
+    const inPool = (ws.byCountry.IN ?? []).filter(isValidProxyUrl);
+    return nextFromList(inPool.length ? inPool : (ws.all ?? []).filter(isValidProxyUrl)) || "";
+  }
+
+  // 1. Explicit comma-separated env overrides first (with cross-region fallback)
   const envCandidates = [
     ...parseProxyList(cc === "IN" ? process.env.OPENSERP_PROXY_IN : undefined),
     ...parseProxyList(cc === "US" ? process.env.OPENSERP_PROXY_US : undefined),
     ...parseProxyList(process.env.OPENSERP_PROXY_URL),
+    ...parseProxyList(process.env.OPENSERP_PROXY_US),
+    ...parseProxyList(process.env.OPENSERP_PROXY_IN),
   ];
 
   const pickedEnv = nextFromList(envCandidates);
   if (pickedEnv) return pickedEnv;
 
-  // 2. Webshare API v2 pool (strictly no silent direct/office IP fallback)
+  // 2. Webshare API v2 pool (regional first, then outside-India/any pool fallback)
   const ws = await fetchWebshareProxies();
-  const regionalPool = cc ? ws.byCountry[cc] ?? [] : [];
-  const pool = regionalPool.length > 0 ? regionalPool : allowFallbackAny ? ws.all : [];
+  const regionalPool = (cc ? ws.byCountry[cc] ?? [] : []).filter(isValidProxyUrl);
+  const allPool = (ws.all ?? []).filter(isValidProxyUrl);
+  const pool = regionalPool.length > 0 ? regionalPool : allowFallbackAny ? allPool : [];
   const pickedWs = nextFromList(pool);
 
   if (pickedWs) return pickedWs;
 
-  // Engine tag kept in signature for caller compatibility; never bypass proxy silently
-  const engLabel = engine ? ` engine=${engine}` : "";
-  throw new Error(
-    `PROXY_REQUIRED: No proxy available for region=${cc || "default"}${engLabel}. Set OPENSERP_PROXY_* or WEBSHARE_API_TOKEN.`
-  );
+  // Return empty string so callers can fall back to direct instead of failing pre-Google
+  void engine;
+  return "";
 }
 
-export async function getActiveProxyCount(region?: string): Promise<number> {
+// The whole Webshare pool for one search, in the order to try it: addresses in the region's country
+// first, then the rest of the pool (WEBSHARE_FALLBACK_ANY=0 keeps it to the region only). The start
+// point moves round-robin on every call, so consecutive searches leave from different addresses.
+// Only addresses the Webshare API returned are listed; .env addresses are never used here.
+export async function resolveProxyPool(region?: string): Promise<string[]> {
   const cc = (region || "").trim().toUpperCase();
-  const allowFallbackAny = process.env.WEBSHARE_FALLBACK_ANY === "1";
-  const envCandidates = [
-    ...parseProxyList(cc === "IN" ? process.env.OPENSERP_PROXY_IN : undefined),
-    ...parseProxyList(cc === "US" ? process.env.OPENSERP_PROXY_US : undefined),
-    ...parseProxyList(process.env.OPENSERP_PROXY_URL),
-  ];
   const ws = await fetchWebshareProxies();
-  const regionalPool = cc ? ws.byCountry[cc] ?? [] : [];
-  const rawPool = envCandidates.length > 0
-    ? envCandidates
-    : regionalPool.length > 0
-      ? regionalPool
-      : allowFallbackAny
-        ? ws.all
-        : [];
-  return filterQuarantined(rawPool).length;
+  const all = (ws.all ?? []).filter(isValidProxyUrl);
+  const home = cc ? (ws.byCountry[cc] ?? []).filter(isValidProxyUrl) : [];
+  const rotate = (list: string[]) => {
+    if (!list.length) return list;
+    const start = rotateCursor % list.length;
+    return [...list.slice(start), ...list.slice(0, start)];
+  };
+  const rest = process.env.WEBSHARE_FALLBACK_ANY === "0" && home.length ? [] : all.filter((u) => !home.includes(u));
+  const pool = [...rotate(home), ...rotate(rest)];
+  rotateCursor = (rotateCursor + 1) % 1_000_000_000;
+  return pool;
 }
-export function assertValidProxyUrl(proxyUrl?: string): string {
-  const trimmed = (proxyUrl || "").trim();
-  if (!trimmed || !/^https?:\/\//i.test(trimmed)) {
-    throw new Error("PROXY_REQUIRED: Refusing SERP request without valid proxy URL (no office IP fallback).");
+
+// The guard lane for one proxy: host:port only, so credentials never reach the state file or the UI.
+export function proxyLane(proxyUrl: string): string {
+  try {
+    const p = new URL(proxyUrl);
+    return `${p.hostname}:${p.port}`;
+  } catch {
+    return "invalid-proxy";
   }
-  return trimmed;
 }
 
 export function buildOpenSerpHeaders(proxyUrl: string): Record<string, string> {
-  const validUrl = assertValidProxyUrl(proxyUrl);
+  if (!proxyUrl || !isValidProxyUrl(proxyUrl)) return {};
   return {
-    "X-Proxy-URL": validUrl,
+    "X-Proxy-URL": proxyUrl,
   };
+}
+
+// Second lock: a proxy counts only if its host:port is in the list the Webshare API returned for
+// WEBSHARE_API_TOKEN. Anything else (an address typed into .env, an office address) is refused.
+export async function isWebshareProxy(proxyUrl: string): Promise<boolean> {
+  if (!proxyUrl || !isValidProxyUrl(proxyUrl)) return false;
+  const hostPort = (u: string) => { try { const p = new URL(u); return `${p.hostname}:${p.port}`; } catch { return ""; } };
+  const want = hostPort(proxyUrl);
+  const ws = await fetchWebshareProxies();
+  return !!want && (ws.all ?? []).some((u) => hostPort(u) === want);
+}
+
+// ---- Monthly data budget (Webshare plan bandwidth, e.g. 1 GB a month) ----
+// The numbers come from Webshare itself (subscription dates, plan bandwidth_limit, stats/aggregate), so
+// every tool that uses these proxies is counted, not only this app. What is left of the month, minus a
+// reserve (WEBSHARE_RESERVE_MB, default 100), is spread evenly over the days left in the billing cycle;
+// when today's share is used up, searches stop until the next UTC day. If Webshare cannot be read and
+// no reading from the last 30 minutes exists, searches stop (fail closed: the plan limit is never risked).
+export type WebshareBudget = {
+  ok: boolean;
+  reason?: string;
+  limitBytes: number;
+  usedBytes: number;
+  usedTodayBytes: number;
+  todayAllowanceBytes: number;
+  cycleEnd: string;
+};
+
+let budgetCache: { at: number; value: WebshareBudget } | null = null;
+const MB = 1_000_000;
+
+async function wsGet(path: string, token: string): Promise<any> {
+  const res = await fetch(`https://proxy.webshare.io/api/v2/${path}`, { headers: { Authorization: `Token ${token}` }, signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw new Error(`Webshare ${path} ${res.status}`);
+  return res.json();
+}
+
+export async function webshareBudget(): Promise<WebshareBudget> {
+  const now = Date.now();
+  if (budgetCache && now - budgetCache.at < 2 * 60_000) return budgetCache.value;
+  const token = process.env.WEBSHARE_API_TOKEN?.trim();
+  const fail = (reason: string): WebshareBudget => ({ ok: false, reason, limitBytes: 0, usedBytes: 0, usedTodayBytes: 0, todayAllowanceBytes: 0, cycleEnd: '' });
+  if (!token) return fail('WEBSHARE_API_TOKEN is not set');
+  try {
+    const sub = await wsGet('subscription/', token);
+    const plans = await wsGet('subscription/plan/', token);
+    const plan = (plans.results || []).find((p: any) => p.id === sub.plan) || (plans.results || [])[0] || {};
+    const limitGb = Number(process.env.WEBSHARE_BANDWIDTH_GB || plan.bandwidth_limit || 1);
+    const limitBytes = limitGb * 1000 * MB;
+    const reserve = Number(process.env.WEBSHARE_RESERVE_MB ?? 100) * MB;
+    const start = sub.start_date as string;
+    const end = Date.parse(sub.end_date);
+    const iso = (t: number) => new Date(t).toISOString().replace(/\.\d+Z$/, 'Z');
+    const dayStart = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate());
+    const cycle = await wsGet(`stats/aggregate/?timestamp__gte=${encodeURIComponent(start)}&timestamp__lte=${iso(now)}`, token);
+    const today = await wsGet(`stats/aggregate/?timestamp__gte=${iso(Math.max(dayStart, Date.parse(start)))}&timestamp__lte=${iso(now)}`, token);
+    const usedBytes = Number(cycle.bandwidth_total || 0);
+    const usedTodayBytes = Math.min(usedBytes, Number(today.bandwidth_total || 0));
+    const daysLeft = Math.max(1, Math.ceil((end - dayStart) / 86_400_000));
+    const leftAtDayStart = limitBytes - reserve - (usedBytes - usedTodayBytes);
+    const todayAllowanceBytes = Math.max(0, leftAtDayStart / daysLeft);
+    const mb = (b: number) => `${(b / MB).toFixed(1)} MB`;
+    let reason: string | undefined;
+    if (usedBytes >= limitBytes - reserve) reason = `Webshare monthly data cap of ${mb(limitBytes - reserve)} reached (${mb(usedBytes)} used of ${limitGb} GB, ${mb(reserve)} kept in reserve); resumes on ${sub.end_date.slice(0, 10)}`;
+    else if (usedTodayBytes >= todayAllowanceBytes) reason = `Webshare daily data cap of ${mb(todayAllowanceBytes)} reached (${mb(usedTodayBytes)} used today; ${mb(limitBytes - usedBytes)} left for ${daysLeft} day(s)); resumes tomorrow (UTC)`;
+    const value: WebshareBudget = { ok: !reason, reason, limitBytes, usedBytes, usedTodayBytes, todayAllowanceBytes, cycleEnd: sub.end_date };
+    budgetCache = { at: now, value };
+    return value;
+  } catch (e: any) {
+    if (budgetCache && now - budgetCache.at < 30 * 60_000) return budgetCache.value;
+    return fail(`Webshare data usage could not be read (${e?.message || e}); searches stay stopped so the monthly cap is never risked`);
+  }
 }

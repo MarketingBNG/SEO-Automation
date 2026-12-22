@@ -1,9 +1,9 @@
 // Ban protection. Every search goes through here. Rules, all configurable by env:
-//  - one request at a time per engine (or per engine:lane for non-Google proxy lanes), with a random gap
+//  - one request at a time per engine:lane (each Webshare address is its own lane), with a random gap
 //    (default 45-120 s for Google, 8-20 s for Bing, 10-25 s for DuckDuckGo)
-//  - an engine-wide daily cap (default 40 Google, 300 Bing, 400 DuckDuckGo) + optional LAB_CAP_<ENGINE>_LANE
+//  - an engine-wide daily cap over all lanes (default 1500 Google, 300 Bing, 400 DuckDuckGo) + optional LAB_CAP_<ENGINE>_LANE
 //  - answers cached on disk for 24 h, so asking again costs nothing
-//  - a block (429, captcha, 403, empty page) opens a breaker: 1 h, then 3 h, then 12 h
+//  - a block (429, captcha, 403, empty page) opens a breaker on that lane only: 1 h, then 3 h, then 12 h
 //  - results above the first page are fetched slowly, one page at a time, never in parallel
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,6 +19,9 @@ export type GuardOpts = { lane?: string };
 const gaps: Record<string, [number, number]> = { google: [45000, 120000], bing: [8000, 20000], duckduckgo: [10000, 25000] };
 const caps: Record<string, number> = { google: 1500, bing: 300, duckduckgo: 400 };
 const BREAKER_HOURS = [1, 3, 12];
+// One Webshare address resting after a captcha: much shorter than the engine-wide breaker, because the
+// rotation has other addresses and a datacenter address usually clears within minutes. Env: "15,45,120".
+const LANE_BREAKER_MIN = (process.env.LAB_LANE_BREAKER_MIN || '15,45,120').split(',').map(Number).filter((n) => n > 0);
 
 const today = () => new Date().toISOString().slice(0, 10);
 const stateKey = (engine: string, lane?: string) => (lane ? `${engine}:${lane}` : engine);
@@ -56,6 +59,18 @@ const jitter = (engine: string) => {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class EngineBlocked extends Error {}
+
+// When this process last sent a search on engine:lane (0 = never). Lets the caller pick the address
+// that has rested longest, so a rotation spreads over the pool instead of waiting on one address's gap.
+// Until when engine:lane rests after a block (0 = not resting). Lets a search wait for the first address back.
+export function lanePausedUntil(engine: string, lane?: string): number {
+  const p = stateEntry(load(), stateKey(engine, lane)).pausedUntil;
+  return p > Date.now() ? p : 0;
+}
+
+export function laneLastUsedAt(engine: string, lane?: string): number {
+  return lastAt.get(stateKey(engine, lane)) || 0;
+}
 
 export function isLanePaused(engine: string, lane?: string): boolean {
   const all = load();
@@ -123,7 +138,9 @@ export function reportBlock(engine: string, lane?: string) {
   const key = stateKey(engine, lane);
   const all = load();
   const st = stateEntry(all, key);
-  st.pausedUntil = Date.now() + BREAKER_HOURS[Math.min(st.blocks, BREAKER_HOURS.length - 1)] * 3600000;
+  st.pausedUntil = lane && LANE_BREAKER_MIN.length
+    ? Date.now() + LANE_BREAKER_MIN[Math.min(st.blocks, LANE_BREAKER_MIN.length - 1)] * 60000
+    : Date.now() + BREAKER_HOURS[Math.min(st.blocks, BREAKER_HOURS.length - 1)] * 3600000;
   st.blocks++;
   all[key] = st;
   save(all);

@@ -3,21 +3,71 @@
 // keywords SerpHouse serves today), not the full SE Ranking tracked list.
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { hasKeptTerms } from '@/lib/openserp/terms';
+import { listSerpSnapshots } from '@/lib/seolab/serpStore';
+import { latestLabStrategy } from '@/lib/seolab/strategy/prompt';
 import { methodNotAllowed } from '../../_lib/http';
 
 export const runtime = 'nodejs';
 
-export async function GET() {
+export async function GET(req?: Request) {
   try {
-    const s = await prisma.seo_strategies.findFirst({ where: { status: 'approved', plan_json: { not: null } }, orderBy: { id: 'desc' } });
-    if (!s?.plan_json) return NextResponse.json({ error: 'No approved Monthly Strategy found; approve one first (its priority keywords feed this page)' }, { status: 404 });
-    const plan = JSON.parse(s.plan_json);
-    const names = [
-      ...(plan.keywords || []).map((k: any) => String(k?.keyword || '')),
-      ...(plan.blogPlan?.calendar || []).map((b: any) => String(b?.mainKeyword || '')),
-    ].map((k) => k.toLowerCase().trim()).filter(Boolean);
-    if (!names.length) return NextResponse.json({ error: 'The approved strategy has no priority keywords' }, { status: 404 });
-    return NextResponse.json({ keywords: [...new Set(names)], source: `approved strategy${s.period ? ` (${s.period})` : ''}` });
+    // ?from=lab: the SEO Lab's own monthly strategy (built in parallel, the reply imported from Claude.ai;
+    // lib/seolab/strategy/prompt.ts). Default: the approved production strategy, as before.
+    const fromLab = req ? new URL(req.url).searchParams.get('from') === 'lab' : false;
+    let s: any;
+    let plan: any;
+    if (fromLab) {
+      const lab = await latestLabStrategy().catch(() => null);
+      if (!lab?.plan) return NextResponse.json({ error: 'No lab strategy plan yet: build the lab strategy first (Monthly strategy, Build strategy)' }, { status: 404 });
+      s = { period: `SEO Lab strategy, ${lab.period}` };
+      plan = lab.plan;
+    } else {
+      s = await prisma.seo_strategies.findFirst({ where: { status: 'approved', plan_json: { not: null } }, orderBy: { id: 'desc' } });
+      if (!s?.plan_json) return NextResponse.json({ error: 'No approved Monthly Strategy found; approve one first (its priority keywords feed this page)' }, { status: 404 });
+      plan = JSON.parse(s.plan_json);
+    }
+    // Priority order, so that when the day's proxy data runs out the keywords that matter most are done:
+    // 1. blog calendar keywords whose post is coming (soonest publish date first; up to 2 days past still counts)
+    // 2. the strategy's priority keywords, in the strategy's own score order
+    // 3. calendar keywords whose post is older
+    // At most LAB_DAILY_KEYWORDS (default 30) a run. Terms (the costly part) are fetched only for keywords
+    // whose blog is due within LAB_TERMS_DAYS_AHEAD days (default 14): termsKeywords.
+    const now = Date.now();
+    const clean = (k: unknown) => String(k || '').toLowerCase().trim();
+    const at = (d: unknown) => { const t = Date.parse(String(d || '').replace(' ', 'T') + 'Z'); return Number.isFinite(t) ? t : NaN; };
+    const cal = (plan.blogPlan?.calendar || []).map((b: any) => ({ kw: clean(b?.mainKeyword), t: at(b?.publishDate) })).filter((b: any) => b.kw);
+    const upcoming = cal.filter((b: any) => !(b.t < now - 2 * 86_400_000)).sort((x: any, y: any) => (x.t || Infinity) - (y.t || Infinity));
+    const past = cal.filter((b: any) => b.t < now - 2 * 86_400_000).sort((x: any, y: any) => y.t - x.t);
+    const ordered = [...upcoming.map((b: any) => b.kw), ...(plan.keywords || []).map((k: any) => clean(k?.keyword)), ...past.map((b: any) => b.kw)].filter(Boolean);
+    const max = Math.max(1, Number(process.env.LAB_DAILY_KEYWORDS) || 30);
+    const keywords = [...new Set<string>(ordered)].slice(0, max);
+    if (!keywords.length) return NextResponse.json({ error: 'The approved strategy has no priority keywords' }, { status: 404 });
+    const ahead = Math.max(1, Number(process.env.LAB_TERMS_DAYS_AHEAD) || 14) * 86_400_000;
+    const due = [...new Set<string>(upcoming.filter((b: any) => Number.isFinite(b.t) && b.t <= now + ahead).map((b: any) => b.kw))].filter((k) => keywords.includes(k));
+    // Terms already kept (last 30 days) cost nothing, so they are always included. When no blog is due soon
+    // (or the calendar is empty), up to LAB_TERMS_PER_DAY (default 5) keywords without kept terms are added
+    // in priority order, so over the days every keyword gets its terms while the daily cost stays small.
+    const kept = keywords.filter((k) => hasKeptTerms(k));
+    const perDay = Math.max(0, Number(process.env.LAB_TERMS_PER_DAY ?? 5));
+    const fill = due.length ? [] : keywords.filter((k) => !kept.includes(k)).slice(0, perDay);
+    const termsKeywords = [...new Set<string>([...due, ...kept, ...fill])];
+    // The per-blog context production's autopilot gives the writer for a calendar blog (lib/strategy/autopilot.ts
+    // writeDraft: planned title, channels, the pillar this blog serves, refresh URL), word for word, so each lab
+    // prompt carries the same pillar split (40% Visibility / 30% Traction / 30% Conversion) the strategy planned.
+    // A keyword that is not a calendar blog gets none, as in production (its notes come from the person).
+    const notes: Record<string, string> = {};
+    for (const b of plan.blogPlan?.calendar || []) {
+      const k = clean(b?.mainKeyword);
+      if (!k || notes[k] || !keywords.includes(k)) continue;
+      const tags = Array.isArray(b.tags) ? b.tags : [];
+      notes[k] = `Planned title: ${b.title}. Channels: ${tags.join(', ')}.${b.pillar ? ` Pillar this blog serves: ${b.pillar}.` : ''}${b.refreshUrl ? ` Refresh of ${b.refreshUrl}.` : ''}`;
+    }
+    // Keywords whose Google India results the rank check saved (no SERP data is sent, only which keywords have it):
+    // the Prompts list marks the others "data incomplete" for every role, without sending anyone the raw SERP.
+    const saved = new Set((await listSerpSnapshots('IN').catch(() => [])).filter((x: any) => x.row && !x.row.error).map((x: any) => String(x.keyword).toLowerCase().trim()));
+    const haveSerp = keywords.filter((k) => saved.has(k));
+    return NextResponse.json({ keywords, termsKeywords, keptTerms: kept, haveSerp, notes, source: fromLab ? s.period : `approved strategy${s.period ? ` (${s.period})` : ''}` });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }

@@ -4,7 +4,7 @@
 // on) through the in-house SERPHouse clone (rank + SERP) and Surfer clone (terms), then build a
 // blog prompt per keyword.
 // The clones are called as-is through /api/seolab/*; their caps and pacing are never touched.
-// The Google guard allows 40 searches a day, so big lists stop when the budget runs out and can
+// The Google guard allows 1500 searches a day, so big lists stop when the budget runs out and can
 // be continued the next day (already-fetched rows are kept on screen).
 import { useEffect, useRef, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -13,6 +13,10 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { LabStrategyCard } from './seolab-strategy';
+import { useRole } from '@/hooks/use-role';
+import { StatusTag, type Tone } from '@/components/shared/status-dot';
+import { BlogCheck } from './seolab-check';
 
 type RankRow = { keyword: string; engine: string; position: number | null; url: string | null; checked: number; error?: string };
 type SerpDetail = {
@@ -23,9 +27,85 @@ type SerpDetail = {
 };
 type TermsRow = { keyword: string; terms?: { term: string; target_range?: { min?: number | null; max?: number | null } }[]; pages?: string[]; error?: string };
 type GuardUsage = Record<string, { usedToday: number; cap: number; pausedUntil: string | null }>;
+// The lab brief grouped by pillar (lib/seolab/writerPrompt.ts pillarSections).
+type LabSections = {
+  headline?: {
+    primary: string;
+    rule: string;
+    mustUse: { term: string; titles: number; of: number; inKeyword: boolean }[];
+    topTitles: string[];
+  };
+  seo: {
+    primary: string;
+    placement: string;
+    secondary: { keyword: string; volume: number | null; variants: string[] }[];
+    related: string[];
+    tracked: { keyword: string; position: number | null }[];
+    terms: { term: string; min: number | null; max: number | null }[];
+    market: string;
+    top: { position: number; title: string; link: string }[];
+    ourRank: { us: number | null; india: number | null };
+  };
+  aeo: {
+    faq: { question: string; source: string }[];
+    paa: { question: string; markets: string[] }[];
+    searched: { question: string; volume: number | null }[];
+  };
+  geo: {
+    overview: { points: string[]; cited: string[]; citesUs: boolean } | null;
+    facts: { claim: string; source: string }[];
+  };
+  sxo: {
+    length: { min: number; median: number; max: number; basedOn: string | number } | null;
+    cta: { service: string; text: string; url: string };
+    internalLinks: { title: string; url: string }[];
+    ownPages: { query: string; url: string; position: number; impressions: number }[];
+  };
+};
 type Status = 'idle' | 'running' | 'paused' | 'stopped' | 'done' | 'error';
 
 const capHit = (e?: string) => !!e && /cap of|paused/i.test(e);
+
+// A failure the waiting cannot cure: something is missing or not set up, so it will read exactly
+// the same in 90 seconds. Recovery passes are for an engine that paused mid-run, not for these.
+const settingMissing = (e?: string) => !!e && /PROXY_REQUIRED|is not set|not set up|not configured|missing/i.test(e);
+
+// One reader for every /api/seolab/* call. The lab routes answer JSON, and on failure they answer
+// { error: "<message>" } with a plain string. readJsonResponse looks for error.message or message,
+// so that string was dropped and every failure reached the UI as a bare "Request failed (HTTP 500)".
+// This reads the body once and hands back the status with it, so each caller decides what to do
+// and the server's own words survive. Same calls, same routes, same flow as before.
+async function labFetch(url: string, init?: RequestInit): Promise<{ ok: boolean; status: number; body: any }> {
+  const res = await fetch(url, init);
+  const text = await res.text();
+  let body: any = {};
+  if (text) {
+    try { body = JSON.parse(text); }
+    catch { throw new Error(`HTTP ${res.status}: ${text.slice(0, 200)}`); }
+  }
+  return { ok: res.ok, status: res.status, body };
+}
+
+// "Failed to fetch" means the browser lost the connection (server reload, network blip), not that the
+// search failed. Such a call is sent again once after 5 s; the server serves it from its cache if the
+// first attempt had finished, so nothing is paid twice.
+async function labFetchRetry(url: string, init?: RequestInit): Promise<{ ok: boolean; status: number; body: any }> {
+  try {
+    return await labFetch(url, init);
+  } catch (e: any) {
+    if (!(e instanceof TypeError) && !/failed to fetch|networkerror|load failed/i.test(String(e?.message || e))) throw e;
+    await new Promise((r) => setTimeout(r, 5000));
+    return labFetch(url, init);
+  }
+}
+
+// The message to show for a lab response, or '' when it succeeded.
+function labError(r: { ok: boolean; status: number; body: any }): string {
+  const e = r.body?.error;
+  if (r.ok && !e) return '';
+  if (typeof e === 'string' && e) return e;
+  return e?.message || r.body?.message || `Request failed (HTTP ${r.status}).`;
+}
 
 export default function SeoLabTab() {
   const [keywords, setKeywords] = useState<string[]>([]);
@@ -38,12 +118,40 @@ export default function SeoLabTab() {
   const [stamp, setStamp] = useState('');
   const [progress, setProgress] = useState('');
   const [guard, setGuard] = useState<GuardUsage | null>(null);
-  const [prompts, setPrompts] = useState<{ keyword: string; text: string }[]>([]);
-  const [view, setView] = useState<Record<string, '' | 'coverage' | 'serp'>>({});
+  // The keywords of the last run, one row each. Each row's prompt is the lab brief (built on the row's
+  // Build prompt button): the one prompt this page makes.
+  const [prompts, setPrompts] = useState<{ keyword: string }[]>([]);
+  const who = useRole();
+  const isAdmin = who.role === 'admin';
+  // Per-keyword context from the strategy's blog calendar (planned title, channels, pillar), the same line
+  // production's autopilot hands the writer; sent with every prompt of this page.
+  const [kwNotes, setKwNotes] = useState<Record<string, string>>({});
+  // Keywords whose terms the server already keeps (30 days): complete for everyone, even a browser that never ran.
+  const [serverKept, setServerKept] = useState<string[]>([]);
+  // Keywords whose Google results the server has saved (rank check): complete without the raw SERP in this browser.
+  const [serverSerp, setServerSerp] = useState<string[]>([]);
+  // Per-keyword Retry (employees and admin): 'busy' while it runs, else the last message ('' = none).
+  const [retrying, setRetrying] = useState<Record<string, string>>({});
+  const [listError, setListError] = useState('');
+  const [view, setView] = useState<Record<string, '' | 'coverage' | 'serp' | 'lab' | 'check'>>({});
+  // Full-brief lab prompts: production-style writer prompt per keyword, built server-side from
+  // SE Ranking (real) + the SERPHouse/Surfer clones. Fetched on demand, one keyword at a time.
+  const [labBusy, setLabBusy] = useState<Record<string, boolean>>({});
+  const [labPrompts, setLabPrompts] = useState<Record<string, { prompt: string; finalPrompt?: string; info: string; sections?: LabSections; keywordPlan?: unknown }>>({});
   const [showTable, setShowTable] = useState(false);
   const [query, setQuery] = useState('');
   const [incompleteFirst, setIncompleteFirst] = useState(false);
   const [copied, setCopied] = useState('');
+  // Where the blog prompts take their keywords from: the approved production strategy (default) or the
+  // lab's own monthly strategy (components/tabs/seolab-strategy.tsx). Remembered in this browser.
+  const [kwSource, setKwSourceState] = useState<'approved' | 'lab'>('approved');
+  useEffect(() => {
+    try { if (localStorage.getItem('seolab_kw_source') === 'lab') setKwSourceState('lab'); } catch {}
+  }, []);
+  const setKwSource = (v: 'approved' | 'lab') => {
+    setKwSourceState(v);
+    try { localStorage.setItem('seolab_kw_source', v); } catch {}
+  };
   const stop = useRef(false);
 
   // Hydration: on mount, repaint instantly from localStorage, then overlay the DB snapshots
@@ -60,13 +168,13 @@ export default function SeoLabTab() {
           if (s.ranks) setRanks((prev) => ({ ...s.ranks, ...prev }));
           if (s.serps) setSerps((prev) => ({ ...s.serps, ...prev }));
           if (s.terms) setTerms((prev) => ({ ...s.terms, ...prev }));
-          if (s.prompts?.length) setPrompts((prev) => (prev.length ? prev : s.prompts));
+          if (s.prompts?.length) setPrompts((prev) => (prev.length ? prev : s.prompts.map((p: { keyword: string }) => ({ keyword: p.keyword }))));
+          if (s.kwNotes) setKwNotes((prev) => (Object.keys(prev).length ? prev : s.kwNotes));
         }
       } catch {}
       try {
-        const r = await fetch('/api/seolab/snapshots', { cache: 'no-store' });
-        if (!r.ok || cancelled) return;
-        const j = await r.json();
+        const { ok, body: j } = await labFetch('/api/seolab/snapshots', { cache: 'no-store' });
+        if (!ok || cancelled) return;
         if (j.ranks) setRanks((prev) => ({ ...j.ranks, ...prev }));
         if (j.serps) setSerps((prev) => ({ ...j.serps, ...prev }));
       } catch {}
@@ -75,15 +183,93 @@ export default function SeoLabTab() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The keyword list loads on its own (one database read, no search), so an employee sees the keywords and
+  // their Build prompt buttons without pressing anything. Get keyword data (rank + terms) stays the admin's.
+  useEffect(() => {
+    let cancelled = false;
+    labFetch(kwSource === 'lab' ? '/api/seolab/keywords?from=lab' : '/api/seolab/keywords', { cache: 'no-store' })
+      .then((r) => {
+        if (cancelled) return;
+        const failed = labError(r);
+        if (failed) { setListError(failed); return; }
+        const list: string[] = r.body.keywords || [];
+        setListError('');
+        setKeywords(list);
+        if (r.body.notes && typeof r.body.notes === 'object') setKwNotes(r.body.notes);
+        setServerKept(Array.isArray(r.body.keptTerms) ? r.body.keptTerms : []);
+        setServerSerp(Array.isArray(r.body.haveSerp) ? r.body.haveSerp : []);
+        setPrompts(list.map((kw) => ({ keyword: kw })));
+      })
+      .catch((e) => { if (!cancelled) setListError(String(e?.message || e)); });
+    return () => { cancelled = true; };
+  }, [kwSource]);
+
+  const LAB_PROMPTS_KEY = 'seolab_lab_prompts_v1';
   useEffect(() => {
     try {
-      localStorage.setItem(SEOLAB_CACHE_KEY, JSON.stringify({ keywords, ranks, serps, terms, prompts }));
+      const raw = localStorage.getItem(LAB_PROMPTS_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        setLabPrompts((prev) => ({ ...Object.fromEntries(Object.entries(saved).map(([k, v]: [string, any]) => [k, { ...v, prompt: v.finalPrompt }])), ...prev }));
+      }
     } catch {}
-  }, [keywords, ranks, serps, terms, prompts]);
+  }, []);
+  useEffect(() => {
+    try {
+      const slim = Object.fromEntries(
+        Object.entries(labPrompts)
+          .filter(([, v]) => v.finalPrompt || v.prompt)
+          .map(([k, v]) => [k, { finalPrompt: v.finalPrompt || v.prompt, info: v.info, sections: v.sections, keywordPlan: v.keywordPlan }]),
+      );
+      localStorage.setItem(LAB_PROMPTS_KEY, JSON.stringify(slim));
+    } catch {} // a full browser store only means the prompts are not kept after a reload
+  }, [labPrompts]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SEOLAB_CACHE_KEY, JSON.stringify({ keywords, ranks, serps, terms, prompts, kwNotes }));
+    } catch {}
+  }, [keywords, ranks, serps, terms, prompts, kwNotes]);
 
   function toast(msg: string) {
     setCopied(msg);
     window.setTimeout(() => setCopied(''), 3000);
+  }
+
+  // Builds the production-style writer prompt from the full lab brief (SE Ranking real +
+  // SERPHouse/Surfer clones + Search Console + internal links). Slow by design: the clone's
+  // Google searches are spaced 45-120s apart, so this can take a few minutes per keyword.
+  // The browser blocks clipboard writes this long after a click, so the result lands in the
+  // row's Lab view with its own Copy button instead of being copied automatically.
+  async function fetchLabPrompt(kw: string) {
+    setLabBusy((s) => ({ ...s, [kw]: true }));
+    toast(`Building the prompt for "${kw}" (can take a few minutes)…`);
+    try {
+      const n = kwNotes[kw];
+      const res = await labFetch(`/api/seolab/prompt?keyword=${encodeURIComponent(kw)}${n ? `&notes=${encodeURIComponent(n)}` : ''}${kwSource === 'lab' ? '&from=lab' : ''}`);
+      const json = res.body;
+      const failed = labError(res);
+      if (failed) throw new Error(failed);
+      const s = json.summary || {};
+      const info = [
+        s.finalChars ? `final prompt ${s.finalChars.toLocaleString()} chars (brief ${(s.promptChars || json.prompt.length).toLocaleString()})` : `${(s.promptChars || json.prompt.length).toLocaleString()} chars`,
+        `${s.secondaryKeywords ?? 0} secondary keywords`,
+        `${s.questions ?? 0} questions`,
+        `${s.surferTerms ?? 0} coverage terms`,
+        s.lengthTarget ? `length ${s.lengthTarget.min}-${s.lengthTarget.max} (median ${s.lengthTarget.median})` : 'no length target',
+        `${s.factsReused ?? 0} verified facts reused`,
+        `CTA: ${s.cta?.service || '—'}`,
+      ].join(' · ')
+        + (json.serpIndiaSavedAt ? ` · Google India SERP from the rank check saved ${new Date(json.serpIndiaSavedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} (live search not run)` : '')
+        + (json.notes?.length ? ` · Unavailable: ${json.notes.join('; ')}` : '');
+      setLabPrompts((m) => ({ ...m, [kw]: { prompt: json.prompt, finalPrompt: json.finalPrompt, info, sections: json.sections, keywordPlan: json.keywordPlan } }));
+      toast(`Prompt ready for "${kw}": press Copy on its row`);
+    } catch (e: any) {
+      setLabPrompts((m) => ({ ...m, [kw]: { prompt: '', info: `Failed: ${e.message}` } }));
+      toast(`Lab brief failed for "${kw}": ${e.message}`);
+    } finally {
+      setLabBusy((s) => ({ ...s, [kw]: false }));
+    }
   }
 
   // One click does everything: load the approved strategy's priority keywords (no credits),
@@ -98,16 +284,23 @@ export default function SeoLabTab() {
     setStatus('running');
     setStamp(new Date().toLocaleTimeString());
     setRunning('rank');
-    setProgress('Loading the approved strategy priority keywords…');
+    setProgress(kwSource === 'lab' ? 'Loading the lab strategy keywords…' : 'Loading the approved strategy priority keywords…');
     let list = keywords;
+    // Terms (the costly step) only for keywords whose blog is due soon; null = server did not say, so all.
+    let termsList: string[] | null = null;
+    let notesMap: Record<string, string> = {};
     try {
-      const r = await fetch('/api/seolab/keywords');
-      const j = await r.json();
-      if (!r.ok || j.error) { setProgress(`Keywords: ${j.error || r.statusText}`); setRunning(''); setStatus('error'); setStamp(new Date().toLocaleTimeString()); return; }
+      const r = await labFetch(kwSource === 'lab' ? '/api/seolab/keywords?from=lab' : '/api/seolab/keywords');
+      const j = r.body;
+      const failed = labError(r);
+      if (failed) { setProgress(`Keywords: ${failed}`); setRunning(''); setStatus('error'); setStamp(new Date().toLocaleTimeString()); return; }
       list = j.keywords || [];
+      termsList = Array.isArray(j.termsKeywords) ? j.termsKeywords : null;
+      notesMap = j.notes && typeof j.notes === 'object' ? j.notes : {};
+      setKwNotes(notesMap);
       setKeywords(list);
       setPrompts([]);
-      setProgress(`${list.length} priority keyword(s) loaded from the approved strategy.`);
+      setProgress(`${list.length} priority keyword(s) loaded from the ${kwSource === 'lab' ? 'lab strategy' : 'approved strategy'}.`);
     } catch (e: any) {
       setProgress(`Keywords: ${String(e?.message || e)}`);
       setRunning('');
@@ -119,9 +312,11 @@ export default function SeoLabTab() {
     // One rank fetch; returns 'cap' when the daily budget is gone (no point retrying today).
     const fetchRank = async (kw: string): Promise<'ok' | 'cap' | 'err'> => {
       try {
-        const r = await fetch(`/api/seolab/rank?keyword=${encodeURIComponent(kw)}`);
-        const j = await r.json();
+        const r = await labFetchRetry(`/api/seolab/rank?keyword=${encodeURIComponent(kw)}`);
+        const j = r.body;
+        // The guard counter is reported even when the fetch failed, so read it first.
         if (j.usage) setGuard(j.usage);
+        if (!r.ok && !j.row) throw new Error(labError(r));
         if (j.serp) setSerps((p) => ({ ...p, [kw]: j.serp }));
         const row: RankRow = j.row ?? { keyword: kw, engine: 'google', position: null, url: null, checked: 0, error: j.error || 'no row' };
         rankMap[kw] = row;
@@ -158,6 +353,13 @@ export default function SeoLabTab() {
     for (let pass = 1; pass <= 2 && !stop.current && !capped; pass++) {
       const missing = list.filter((kw) => !rankMap[kw] || rankMap[kw].error);
       if (!missing.length) break;
+      // Every one of them failed for the same reason, and it is a reason waiting cannot change.
+      // Say so once and move on instead of sitting through two 90s passes for the same message.
+      if (missing.every((kw) => settingMissing(rankMap[kw]?.error))) {
+        setCurrentKw('');
+        setProgress(`Rank stopped: ${rankMap[missing[0]]?.error} Retrying will not change this, so the recovery passes were skipped.`);
+        break;
+      }
       setCurrentKw('');
       setProgress(`Recovery pass ${pass}/2: ${missing.length} keyword(s) failed mid-run; waiting 90s for the engine to recover, then retrying them…`);
       await wait(90_000);
@@ -177,13 +379,14 @@ export default function SeoLabTab() {
       for (const kw of list) {
         if (stop.current) break;
         if (termsMap[kw] && !termsMap[kw].error) { tDone++; continue; }
+        if (termsList && !termsList.includes(kw)) { tDone++; continue; } // blog not due soon: terms saved for later
         setCurrentKw(kw);
         setProgress(`Step 3/4 Surfer clone: "${kw}" (${tDone + 1}/${list.length})… reads the top ranking pages, takes a minute per keyword.`);
         try {
-          const r = await fetch(`/api/seolab/terms?keyword=${encodeURIComponent(kw)}`);
-          const j = await r.json();
+          const r = await labFetchRetry(`/api/seolab/terms?keyword=${encodeURIComponent(kw)}`);
+          const j = r.body;
           if (j.usage) setGuard(j.usage);
-          const row: TermsRow = { keyword: kw, terms: j.terms, pages: j.pages, error: j.error };
+          const row: TermsRow = { keyword: kw, terms: j.terms, pages: j.pages, error: labError(r) || undefined };
           termsMap[kw] = row;
           setTerms((p) => ({ ...p, [kw]: row }));
           if (capHit(j.error)) { capped = true; setProgress(`Search budget used up during terms; moving on with what is fetched (${tDone}/${list.length} done).`); break; }
@@ -196,45 +399,58 @@ export default function SeoLabTab() {
       }
     }
 
-    setProgress('Step 4/4: building one prompt per keyword…');
-    buildPromptFrom(rankMap, termsMap, list);
-    setProgress(stop.current ? 'Stopped. Prompts built from the data fetched so far; keywords with missing data are marked incomplete.' : 'Done: rank, terms and prompts. Keywords the budget could not cover are marked incomplete and finish on the next run.');
+    setPrompts(list.map((kw) => ({ keyword: kw })));
+    setProgress(stop.current
+      ? 'Stopped. Keywords with missing data are marked incomplete. Press Build prompt on a keyword to make its prompt.'
+      : 'Done: rank and terms. Press Build prompt on a keyword to make its prompt. Keywords the budget could not cover are marked incomplete and finish on the next run.');
     setCurrentKw('');
     setRunning('');
     setStatus(stop.current ? 'stopped' : capped ? 'paused' : 'done');
     setStamp(new Date().toLocaleTimeString());
   }
 
-  function buildPromptFrom(rankMap: Record<string, RankRow>, termsMap: Record<string, TermsRow>, kwList: string[] = keywords) {
-    const site = 'usaindiacfo.com';
-    const head = [
-      `Write one SEO blog post for the keyword below for ${site} (US-India cross-border CFO, tax and compliance services).`,
-      `Answer-first opening, clear H2/H3 structure, accurate and specific; never invent a figure, rate, deadline or section number; no em dashes, no AI filler.`,
-      `Use the coverage terms naturally; match the search intent the current top pages show, then beat them on accuracy and usefulness.`,
-    ].join('\n');
-    const list = kwList.map((kw) => {
-      const r = rankMap[kw];
-      const t = termsMap[kw];
-      const lines = [`KEYWORD: ${kw}`];
-      if (r && !r.error) lines.push(`- Current Google (India) position for ${site}: ${r.position ?? `not in top ${r.checked || 30}`}${r.url ? ` (${r.url})` : ''}`);
-      if (t?.terms?.length) {
-        lines.push(`- COVERAGE TERMS from the top-ranking pages (use the ones that fit naturally; a range is min-max mentions, never exceed the max): ${t.terms.slice(0, 40).map((x) => `${x.term}${x.target_range?.min != null ? ` (${x.target_range.min}${x.target_range.max ? `-${x.target_range.max}` : '+'})` : ''}`).join('; ')}`);
-      }
-      if (t?.pages?.length) lines.push(`- Top-ranking pages to beat on usefulness and specificity: ${t.pages.slice(0, 5).join(' | ')}`);
-      const incomplete = !r || !!r.error || !t || !!t.error || !t.terms?.length;
-      if (incomplete) lines.push('- NOTE: the SERP data for this keyword is incomplete right now; the automation is still working to improve it. Treat missing rank or coverage terms as unknown, not as zero.');
-      return { keyword: kw, text: `${head}\n\n${lines.join('\n')}` };
-    });
-    setPrompts(list);
-  }
-
   // Per-keyword completeness, reused by the stepper, the list rows and the sort.
   function rowState(kw: string): { complete: boolean; reason: string } {
     const r = ranks[kw];
     const t = terms[kw];
-    if (!r || r.error) return { complete: false, reason: 'no SERP' };
-    if (!t || t.error || !t.terms?.length) return { complete: false, reason: 'no terms' };
+    if ((!r || r.error) && !serverSerp.includes(kw)) return { complete: false, reason: 'no SERP' };
+    if ((!t || t.error || !t.terms?.length) && !serverKept.includes(kw)) return { complete: false, reason: 'no terms' };
     return { complete: true, reason: '' };
+  }
+
+  // Retry one keyword whose data did not come (an error, a timeout, a busy engine): the same rank and terms
+  // calls as Get keyword data, for this keyword only, and only the part that is missing. The guard's daily cap
+  // and the Webshare-only rule apply as always; at the cap it says so instead of trying again.
+  async function retryKeyword(kw: string) {
+    setRetrying((m) => ({ ...m, [kw]: 'busy' }));
+    let msg = '';
+    try {
+      const r0 = ranks[kw];
+      if ((!r0 || r0.error) && !serverSerp.includes(kw)) {
+        const r = await labFetchRetry(`/api/seolab/rank?keyword=${encodeURIComponent(kw)}`);
+        const j = r.body;
+        if (j.usage) setGuard(j.usage);
+        if (j.serp) setSerps((p) => ({ ...p, [kw]: j.serp }));
+        const row: RankRow = j.row ?? { keyword: kw, engine: 'google', position: null, url: null, checked: 0, error: j.error || labError(r) || 'no row' };
+        setRanks((p) => ({ ...p, [kw]: row }));
+        if (!row.error) setServerSerp((k) => (k.includes(kw) ? k : [...k, kw]));
+        if (row.error) msg = capHit(row.error) || capHit(j.error) ? 'Today\'s search limit is used up. Try again tomorrow.' : settingMissing(row.error) ? `Not set up: ${row.error}` : `Google results still missing: ${row.error}`;
+      }
+      const t0 = terms[kw];
+      if (!msg && (!t0 || t0.error || !t0.terms?.length) && !serverKept.includes(kw)) {
+        const r = await labFetchRetry(`/api/seolab/terms?keyword=${encodeURIComponent(kw)}`);
+        const j = r.body;
+        if (j.usage) setGuard(j.usage);
+        const err = labError(r) || undefined;
+        setTerms((p) => ({ ...p, [kw]: { keyword: kw, terms: j.terms, pages: j.pages, error: err } }));
+        if (err) msg = capHit(err) || capHit(j.error) ? 'Today\'s search limit is used up. Try again tomorrow.' : `Terms still missing: ${err}`;
+        else if (j.terms?.length) setServerKept((k) => (k.includes(kw) ? k : [...k, kw]));
+      }
+    } catch (e: any) {
+      msg = `Retry failed: ${String(e?.message || e)}`;
+    }
+    setRetrying((m) => ({ ...m, [kw]: msg }));
+    toast(msg ? `"${kw}": ${msg}` : `Data complete for "${kw}"`);
   }
 
   const g = guard?.google;
@@ -244,20 +460,20 @@ export default function SeoLabTab() {
   const budgetPct = g ? Math.min(100, Math.round((g.usedToday / g.cap) * 100)) : 0;
   const atCap = !!g && g.usedToday >= g.cap;
 
-  const steps = [
-    { label: 'Strategy keywords', count: keywords.length ? `${keywords.length}` : '—', active: running === 'rank' && !currentKw },
-    { label: 'SERP clone (rank)', count: keywords.length ? `${rankDone}/${keywords.length}` : '—', active: running === 'rank' && !!currentKw },
-    { label: 'Surfer clone (terms)', count: keywords.length ? `${termsDone}/${keywords.length}` : '—', active: running === 'terms' },
-    { label: 'Blog prompts', count: prompts.length ? `${prompts.length}` : '—', active: false },
-  ];
+  const kwTotal = keywords.length;
+  const rankOk = keywords.filter((kw) => ranks[kw] && !ranks[kw].error).length;
+  const termsOk = keywords.filter((kw) => terms[kw] && !terms[kw].error && terms[kw].terms?.length).length;
+  const promptText = (kw: string) => labPrompts[kw]?.finalPrompt || labPrompts[kw]?.prompt || '';
+  const promptsBuilt = prompts.filter((p) => promptText(p.keyword)).length;
 
-  const statusMeta: Record<Status, { label: string; cls: string; icon: string }> = {
-    idle: { label: 'Idle', cls: 'text-muted-foreground', icon: '○' },
-    running: { label: currentKw ? `Running: "${currentKw}"` : 'Running', cls: 'text-foreground', icon: '◌' },
-    paused: { label: 'Paused at the daily cap', cls: 'text-amber-700 dark:text-amber-400', icon: '‖' },
-    stopped: { label: 'Stopped', cls: 'text-muted-foreground', icon: '■' },
-    done: { label: 'Done', cls: 'text-green-700 dark:text-green-400', icon: '✓' },
-    error: { label: 'Error', cls: 'text-destructive', icon: '!' },
+  // The run states the code already has. Only a real run pulses.
+  const statusMeta: Record<Status, { label: string; tone: Tone }> = {
+    idle: { label: 'Idle', tone: 'neutral' },
+    running: { label: currentKw ? `Running: "${currentKw}"` : 'Running', tone: 'yellow' },
+    paused: { label: 'Paused at the daily cap', tone: 'yellow' },
+    stopped: { label: 'Stopped', tone: 'neutral' },
+    done: { label: 'Finished', tone: 'green' },
+    error: { label: 'Failed', tone: 'red' },
   };
   const sm = statusMeta[status];
 
@@ -269,322 +485,610 @@ export default function SeoLabTab() {
     });
 
   return (
-    <div className="mx-auto max-w-[960px] space-y-4 p-4 md:p-6">
+    // Two sections: the lab Monthly strategy and the Prompts. Same page frame as Home and Monthly Strategy.
+    // data-sections-min: the section pills at the top show from 2 cards on this page (page-jump.tsx).
+    <div className="space-y-4" data-sections-min="2">
+      <LabStrategyCard source={kwSource} onSource={setKwSource} />
+
       <Card>
-        <CardHeader className="space-y-1">
+        <CardHeader>
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <CardTitle>SEO Lab</CardTitle>
+              <CardTitle>Prompts</CardTitle>
               <CardDescription>
-                The approved Monthly Strategy&apos;s priority keywords, turned into one copy-ready blog prompt each. No paid API.
+                {isAdmin
+                  ? <>One blog prompt per keyword of the {kwSource === 'lab' ? 'lab' : 'approved'} strategy. Get the keyword data, then press Build prompt on a keyword. No AI credits used.</>
+                  : <>One blog prompt per keyword of this month&apos;s strategy. Press Build prompt on a keyword, then Copy and paste it into Claude.ai.</>}
               </CardDescription>
             </div>
             {copied && <Badge variant="secondary" aria-live="polite">{copied}</Badge>}
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
-          {/* Pipeline stepper */}
-          <ol className="grid grid-cols-2 gap-2 md:grid-cols-4" aria-label="Pipeline">
-            {steps.map((s, i) => (
-              <li key={s.label} className={`rounded-md border p-2 ${s.active ? 'border-primary bg-primary/5' : 'bg-muted/30'}`}>
-                <div className="text-[11px] uppercase tracking-wide text-muted-foreground">Step {i + 1}</div>
-                <div className="text-sm font-medium">{s.label}</div>
-                <div className={`text-lg font-semibold ${s.active ? 'text-primary' : ''}`}>{s.count}</div>
-              </li>
-            ))}
-          </ol>
-
-          {/* Google budget */}
-          {g && (
-            <div
-              className="space-y-1"
-              title="The Google guard allows 40 searches a day with 45-120s gaps; a long list pauses at the cap and continues tomorrow (finished keywords are kept and never re-fetched). A 'not found' is confirmed with a second fresh fetch, which also costs budget."
-            >
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium">Google searches today: {g.usedToday} / {g.cap}</span>
-                <span className="text-muted-foreground">{g.pausedUntil ? `paused until ${new Date(g.pausedUntil).toLocaleString()}` : 'resets daily ⓘ'}</span>
-              </div>
-              <div className="h-2 w-full overflow-hidden rounded bg-muted" role="progressbar" aria-valuenow={g.usedToday} aria-valuemin={0} aria-valuemax={g.cap}>
-                <div className={`h-full ${atCap ? 'bg-amber-500' : 'bg-primary'}`} style={{ width: `${budgetPct}%` }} />
-              </div>
-            </div>
-          )}
-          {(atCap || status === 'paused') && (
-            <div className="rounded-md border border-amber-300 bg-amber-500/10 p-2 text-sm text-amber-800 dark:border-amber-700 dark:text-amber-300">
-              Daily Google budget used up. Finished keywords are kept; the run continues tomorrow from where it stopped.
-            </div>
-          )}
-
-          {/* Actions + status */}
           <div className="flex flex-wrap items-center gap-2">
-            <Button disabled={!!running} onClick={runAll}>
-              {running === 'rank' ? 'Step 2/4: rank + SERP…' : running === 'terms' ? 'Step 3/4: terms from top pages…' : 'Build prompts'}
-            </Button>
-            {running && <Button variant="outline" onClick={() => { stop.current = true; }}>Stop</Button>}
-            {(rankDone > 0 || termsDone > 0) && (
+            {isAdmin && (
+              <Button disabled={!!running} onClick={runAll}>
+                {running === 'rank' ? 'Getting rank + SERP…' : running === 'terms' ? 'Getting terms…' : 'Get keyword data'}
+              </Button>
+            )}
+            {isAdmin && running && <Button variant="outline" onClick={() => { stop.current = true; }}>Stop</Button>}
+            {prompts.length > 0 && (
+              <Button
+                variant="outline"
+                disabled={!promptsBuilt}
+                onClick={() => {
+                  navigator.clipboard.writeText(prompts.map((p) => promptText(p.keyword)).filter(Boolean).join('\n\n---\n\n'));
+                  toast(`Copied all ${promptsBuilt} prompts`);
+                }}
+              >
+                Copy all prompts
+              </Button>
+            )}
+            {isAdmin && (rankDone > 0 || termsDone > 0) && (
               <Button variant="ghost" onClick={() => setShowTable((v) => !v)}>
                 {showTable ? 'Hide SERP data' : 'View SERP data'}
               </Button>
             )}
           </div>
-          <div className={`flex items-center gap-2 text-sm ${sm.cls}`} role="status">
-            <span aria-hidden className={status === 'running' ? 'animate-spin inline-block' : ''}>{sm.icon}</span>
-            <span className="font-medium">{sm.label}</span>
-            {stamp && <span className="text-xs text-muted-foreground">({stamp})</span>}
-          </div>
-          {progress && !noStrategy && <p className="text-sm text-muted-foreground">{progress}</p>}
 
-          {/* Empty state: no approved strategy */}
-          {noStrategy && (
-            <div className="rounded-md border border-dashed p-4 text-center text-sm">
+          {isAdmin && <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" role="status">
+            <StatusTag tone={sm.tone} pulse={status === 'running'}>{sm.label}</StatusTag>
+            {stamp && <span className="text-xs text-muted-foreground">{stamp}</span>}
+            {kwTotal > 0 && (
+              <span className="text-xs text-muted-foreground">
+                {kwTotal} keywords · rank {rankOk}/{kwTotal} · terms {termsOk}/{kwTotal} · prompts {promptsBuilt}/{prompts.length || kwTotal}
+              </span>
+            )}
+          </div>}
+          {isAdmin && progress && !noStrategy && (
+            <div className="flex flex-wrap items-center gap-2">
+              <p className={`min-w-0 flex-1 text-sm [overflow-wrap:anywhere] ${status === 'error' ? 'text-red-700 dark:text-red-400' : 'text-muted-foreground'}`}>{progress}</p>
+              {status === 'error' && <Button size="sm" variant="outline" onClick={runAll}>Retry</Button>}
+            </div>
+          )}
+
+          {/* Google budget: SERP data, for the admin only */}
+          {isAdmin && g && (
+            <div className="space-y-1" title="The Google guard allows 1500 searches a day with 45-120s gaps; a long list pauses at the cap and continues tomorrow.">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium">Google searches today: {g.usedToday} / {g.cap}</span>
+                <span className="text-muted-foreground">{g.pausedUntil ? `paused until ${new Date(g.pausedUntil).toLocaleString()}` : 'resets daily'}</span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={g.usedToday} aria-valuemin={0} aria-valuemax={g.cap}>
+                <div className={`h-full rounded-full ${atCap ? 'bg-amber-500' : 'bg-primary'}`} style={{ width: `${budgetPct}%` }} />
+              </div>
+            </div>
+          )}
+          {isAdmin && (atCap || status === 'paused') && (
+            <p className="text-sm text-muted-foreground">Today&apos;s search budget is used up. Finished keywords are kept; the rest continue on the next run.</p>
+          )}
+
+          {/* Employees: the keyword list could not load (no approved strategy, or an error) */}
+          {!isAdmin && listError && (
+            <div className="rounded-lg border border-dashed p-4 text-center text-sm">
+              <p className="font-medium">{/no approved/i.test(listError) ? 'No approved Monthly Strategy yet' : 'The keywords could not be loaded'}</p>
+              <p className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">{/no approved/i.test(listError) ? 'Prompts appear here once this month\'s strategy is approved.' : listError}</p>
+            </div>
+          )}
+
+          {isAdmin && noStrategy && (
+            <div className="rounded-lg border border-dashed p-4 text-center text-sm">
               <p className="font-medium">No approved Monthly Strategy yet</p>
               <p className="mt-1 text-muted-foreground">This page runs the strategy&apos;s priority keywords. Approve a Monthly Strategy first, then come back and retry.</p>
               <Button size="sm" variant="outline" className="mt-2" onClick={runAll}>Retry</Button>
             </div>
           )}
-          {status === 'error' && !noStrategy && (
-            <div className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-2 text-sm">
-              <span className="text-destructive">{progress}</span>
-              <Button size="sm" variant="outline" onClick={runAll}>Retry</Button>
-            </div>
-          )}
 
-          {/* Skeleton while the keyword list loads */}
           {status === 'running' && keywords.length === 0 && (
             <div className="space-y-2" aria-hidden>
               <div className="h-4 w-2/3 animate-pulse rounded bg-muted" />
               <div className="h-4 w-1/2 animate-pulse rounded bg-muted" />
-              <div className="h-4 w-3/5 animate-pulse rounded bg-muted" />
             </div>
+          )}
+
+          {/* SERP data table: admin only */}
+          {isAdmin && showTable && keywords.length > 0 && (
+            <div className="rounded-lg border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Keyword</TableHead>
+                    <TableHead>Rank (Google IN)</TableHead>
+                    <TableHead>Terms</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {keywords.map((kw) => {
+                    const r = ranks[kw];
+                    const t = terms[kw];
+                    return (
+                      <TableRow key={kw}>
+                        <TableCell className="whitespace-normal font-medium">{kw}</TableCell>
+                        <TableCell className="whitespace-normal">
+                          {!r ? '—' : r.error ? <span className="text-xs text-red-700 dark:text-red-400">{r.error}</span> : r.position ? `#${r.position}` : `not in top ${r.checked || 30}`}
+                        </TableCell>
+                        <TableCell className="whitespace-normal">
+                          {!t ? '—' : t.error ? <span className="text-xs text-red-700 dark:text-red-400">{t.error}</span> : `${t.terms?.length ?? 0} terms from ${t.pages?.length ?? 0} pages`}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+
+          {prompts.length > 0 ? (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter keywords…" className="h-8 max-w-[260px] text-sm" aria-label="Filter keywords" />
+                <Button size="sm" variant={incompleteFirst ? 'default' : 'ghost'} onClick={() => setIncompleteFirst((v) => !v)}>
+                  Incomplete first
+                </Button>
+                <span className="text-xs text-muted-foreground">
+                  {promptsBuilt} of {prompts.length} prompts ready{query ? ` · ${visiblePrompts.length} shown` : ''}
+                </span>
+              </div>
+
+              {visiblePrompts.map((p) => {
+                const r = ranks[p.keyword];
+                const t = terms[p.keyword];
+                const v = view[p.keyword] || '';
+                const st = rowState(p.keyword);
+                const lp = labPrompts[p.keyword];
+                const text = promptText(p.keyword);
+                const busy = !!labBusy[p.keyword];
+                // AI priority, as production: the keyword plan gives the writer the first 12 coverage terms
+                // (lib/keywordPlanner.ts) and the brief lists the first 30 (lib/researchBrief.ts), in the tool's own order.
+                const all = (t?.terms || []).slice(0, 30);
+                return (
+                  <details key={p.keyword} className="group rounded-lg border">
+                    <summary className="flex cursor-pointer items-start gap-2 p-3 text-sm [&::-webkit-details-marker]:hidden">
+                      <span aria-hidden className="mt-0.5 text-muted-foreground transition-transform group-open:rotate-90">▸</span>
+                      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                        <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{p.keyword}</span>
+                        {busy ? (
+                          <StatusTag tone="yellow" pulse>Building</StatusTag>
+                        ) : text ? (
+                          <StatusTag tone="green">Ready</StatusTag>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">Not built</span>
+                        )}
+                        {!st.complete && (retrying[p.keyword] === 'busy'
+                          ? <StatusTag tone="yellow" pulse>Retrying</StatusTag>
+                          : <span className="text-xs text-muted-foreground">data incomplete{isAdmin ? ` · ${st.reason}` : ''}</span>)}
+                        {isAdmin && (
+                          <span className="text-xs text-muted-foreground">
+                            {!r || r.error ? 'rank —' : r.position ? `rank #${r.position}` : `not in top ${r.checked || 30}`}
+                          </span>
+                        )}
+                      </span>
+                      {!st.complete && retrying[p.keyword] !== 'busy' && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="shrink-0"
+                          onClick={(e) => { e.preventDefault(); void retryKeyword(p.keyword); }}
+                        >
+                          Retry
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="shrink-0"
+                        disabled={busy}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          if (text) { navigator.clipboard.writeText(text); toast(`Copied "${p.keyword}"`); }
+                          else void fetchLabPrompt(p.keyword);
+                        }}
+                      >
+                        {busy ? 'Building…' : text ? 'Copy' : 'Build prompt'}
+                      </Button>
+                    </summary>
+
+                    <div className="space-y-4 border-t p-3">
+                      {!st.complete && retrying[p.keyword] && retrying[p.keyword] !== 'busy' && (
+                        <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">Last retry: {retrying[p.keyword]}</p>
+                      )}
+                      {text && lp ? (
+                        <>
+                          {lp.sections && <LabPillars s={lp.sections} />}
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="text-sm font-medium">Prompt</p>
+                              <span className="text-xs text-muted-foreground">{text.length.toLocaleString()} characters</span>
+                            </div>
+                            <Textarea value={text} readOnly rows={12} className="text-xs" aria-label={`Prompt for ${p.keyword}`} />
+                          </div>
+                          {lp.info && (
+                            <details className="text-xs text-muted-foreground">
+                              <summary className="cursor-pointer">Data used</summary>
+                              <p className="mt-1 [overflow-wrap:anywhere]">{lp.info}</p>
+                            </details>
+                          )}
+                        </>
+                      ) : busy ? (
+                        <p className="text-sm text-muted-foreground">Building the prompt. It takes a few minutes; you can open other keywords meanwhile.</p>
+                      ) : lp?.info ? (
+                        <p className="text-sm text-red-700 [overflow-wrap:anywhere] dark:text-red-400">{lp.info}</p>
+                      ) : (
+                        <p className="text-sm text-muted-foreground">No prompt yet. Press Build prompt; it takes a few minutes.</p>
+                      )}
+
+                      <div className="flex flex-wrap gap-2">
+                        {isAdmin && !text && (
+                          <Button size="sm" variant={v === 'coverage' ? 'default' : 'secondary'} disabled={!all.length} onClick={() => setView((s) => ({ ...s, [p.keyword]: v === 'coverage' ? '' : 'coverage' }))}>
+                            AI priority (coverage)
+                          </Button>
+                        )}
+                        {isAdmin && (
+                          <Button size="sm" variant={v === 'serp' ? 'default' : 'secondary'} onClick={() => setView((s) => ({ ...s, [p.keyword]: v === 'serp' ? '' : 'serp' }))}>
+                            Keyword &amp; SERP
+                          </Button>
+                        )}
+                        {text && (
+                          <Button size="sm" variant={v === 'check' ? 'default' : 'secondary'} onClick={() => setView((s) => ({ ...s, [p.keyword]: v === 'check' ? '' : 'check' }))}>
+                            Check written blog
+                          </Button>
+                        )}
+                        {text && !busy && (
+                          <Button size="sm" variant="ghost" onClick={() => void fetchLabPrompt(p.keyword)}>
+                            Rebuild
+                          </Button>
+                        )}
+                      </div>
+
+                      {text && v === 'check' && <BlogCheck keyword={p.keyword} keywordPlan={lp?.keywordPlan} />}
+
+                      {isAdmin && v === 'coverage' && !text && (
+                        <div className="space-y-1.5 rounded-lg border p-3 text-xs">
+                          <p className="font-medium">Coverage terms: the first 12 are the writer&apos;s priority (same as production)</p>
+                          <Ranked top={12} items={all.map((x) => ({ key: x.term, text: x.term, note: range(x.target_range?.min ?? null, x.target_range?.max ?? null) || undefined }))} />
+                        </div>
+                      )}
+                      {isAdmin && v === 'serp' && <SerpView keyword={p.keyword} r={r} t={t} s={serps[p.keyword]} />}
+                    </div>
+                  </details>
+                );
+              })}
+            </div>
+          ) : (
+            !running && !noStrategy && status !== 'error' && (
+              <p className="text-sm text-muted-foreground">{isAdmin ? 'Press Get keyword data to load this month\'s keywords.' : listError ? '' : 'Loading this month\'s keywords…'}</p>
+            )
           )}
 
           <details className="text-xs text-muted-foreground">
             <summary className="cursor-pointer font-medium text-foreground">How it works</summary>
+            {!isAdmin ? (
+              <p className="mt-1">
+                Press Build prompt on a keyword (it takes a few minutes), then Copy and paste the prompt into Claude.ai. When the blog is
+                written, paste it into Check written blog on the same keyword. A keyword marked data incomplete has a Retry button: it
+                fetches the missing Google data again for that keyword.
+              </p>
+            ) : (
             <p className="mt-1">
-              One click: the priority keywords go through the in-house SERPHouse clone (Google rank + full SERP, top 30, India)
-              and Surfer clone (coverage terms from the top-ranking pages), and end as one blog prompt per keyword.
-              The Google guard allows 40 searches a day with 45-120s gaps; a long list pauses at the cap and continues tomorrow
-              (finished keywords are kept and never re-fetched). A &quot;not found&quot; is confirmed with a second fresh fetch, which also costs budget.
+              Get keyword data checks each keyword&apos;s Google rank and the terms the top-ranking pages use (once a day,
+              finished keywords are kept). Build prompt then makes that keyword&apos;s one prompt: the writer instructions plus
+              its full brief from SE Ranking, Search Console and the Google results.
             </p>
+            )}
           </details>
         </CardContent>
       </Card>
+    </div>
+  );
+}
 
-      {keywords.length > 0 && showTable && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">SERP data (full table)</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Keyword</TableHead>
-                  <TableHead>Rank (Google IN)</TableHead>
-                  <TableHead>Terms</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {keywords.map((kw) => {
-                  const r = ranks[kw];
-                  const t = terms[kw];
-                  return (
-                    <TableRow key={kw}>
-                      <TableCell className="font-mono text-xs font-medium">{kw}</TableCell>
-                      <TableCell>
-                        {!r ? '—' : r.error ? <span className="text-destructive text-xs">{r.error}</span> : r.position ? `#${r.position}` : `not in top ${r.checked || 30}`}
-                      </TableCell>
-                      <TableCell>
-                        {!t ? '—' : t.error ? <span className="text-destructive text-xs">{t.error}</span> : `${t.terms?.length ?? 0} terms from ${t.pages?.length ?? 0} pages`}
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      )}
+// ---------- Admin only: the raw Google results for one keyword ----------
 
-      {prompts.length > 0 && (
-        <Card>
-          <CardHeader className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <CardTitle className="text-base">Blog prompts ({prompts.length})</CardTitle>
-                <CardDescription>One prompt per keyword, ready to paste into the writer. Built only from the clone data above; no AI credits used.</CardDescription>
-              </div>
-              <Button
-                variant="outline"
-                onClick={() => {
-                  navigator.clipboard.writeText(prompts.map((p) => p.text).join('\n\n---\n\n'));
-                  toast(`Copied all ${prompts.length} prompts`);
-                }}
-              >
-                Copy all
-              </Button>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Filter keywords…"
-                className="h-8 max-w-[260px] text-sm"
-                aria-label="Filter keywords"
-              />
-              <Button size="sm" variant={incompleteFirst ? 'default' : 'ghost'} onClick={() => setIncompleteFirst((v) => !v)}>
-                Incomplete first
-              </Button>
-              {query && <span className="text-xs text-muted-foreground">{visiblePrompts.length} of {prompts.length} shown</span>}
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {visiblePrompts.map((p) => {
-              const r = ranks[p.keyword];
-              const t = terms[p.keyword];
-              const v = view[p.keyword] || '';
-              const st = rowState(p.keyword);
-              // AI priority: the terms the top pages lean on hardest first (highest minimum mentions, then widest allowed use).
-              const prioritized = [...(t?.terms || [])].sort((a, b) => (b.target_range?.min ?? 0) - (a.target_range?.min ?? 0) || (b.target_range?.max ?? 0) - (a.target_range?.max ?? 0));
-              return (
-                <details key={p.keyword} className="group rounded-md border">
-                  <summary className="flex cursor-pointer flex-wrap items-center gap-2 p-2 text-sm [&::-webkit-details-marker]:hidden">
-                    <span aria-hidden className="text-muted-foreground transition-transform group-open:rotate-90">▸</span>
-                    <span className="font-mono font-medium">{p.keyword}</span>
-                    <Badge variant={st.complete ? 'secondary' : 'outline'} className={st.complete ? '' : 'border-amber-400 text-amber-700 dark:text-amber-400'}>
-                      {st.complete ? 'Complete' : `Incomplete · ${st.reason}`}
-                    </Badge>
-                    <span className="text-xs text-muted-foreground">
-                      {!r || r.error ? 'rank —' : r.position ? `rank #${r.position}` : `not in top ${r.checked || 30}`}
-                    </span>
-                    <span className="text-xs text-muted-foreground">{p.text.length.toLocaleString()} chars</span>
-                    <span className="ml-auto">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={(e) => { e.preventDefault(); navigator.clipboard.writeText(p.text); toast(`Copied "${p.keyword}"`); }}
-                      >
-                        Copy
-                      </Button>
-                    </span>
-                  </summary>
-                  <div className="space-y-2 border-t p-2">
-                    <Textarea value={p.text} readOnly rows={10} className="font-mono text-xs" />
-                    <div className="flex flex-wrap gap-2">
-                      <Button size="sm" variant={v === 'coverage' ? 'default' : 'secondary'} disabled={!t?.terms?.length} onClick={() => setView((s) => ({ ...s, [p.keyword]: v === 'coverage' ? '' : 'coverage' }))}>
-                        AI priority (coverage)
-                      </Button>
-                      <Button size="sm" variant={v === 'serp' ? 'default' : 'secondary'} onClick={() => setView((s) => ({ ...s, [p.keyword]: v === 'serp' ? '' : 'serp' }))}>
-                        Keyword &amp; SERP
-                      </Button>
-                    </div>
-                    {v === 'coverage' && (
-                      <div className="rounded border bg-muted/40 p-2 text-xs space-y-1">
-                        <p className="font-medium">Coverage priority (what the top-ranking pages use most, highest first):</p>
-                        <ol className="list-decimal pl-5 space-y-0.5">
-                          {prioritized.slice(0, 40).map((x, i) => (
-                            <li key={x.term}>
-                              {x.term}
-                              {x.target_range?.min != null && <span className="text-muted-foreground"> ({x.target_range.min}{x.target_range.max ? `-${x.target_range.max}` : '+'} mentions)</span>}
-                              {i < 10 && <Badge variant="outline" className="ml-2">high</Badge>}
-                            </li>
-                          ))}
-                        </ol>
-                      </div>
-                    )}
-                    {v === 'serp' && (() => {
-                      const s = serps[p.keyword];
-                      return (
-                        <div className="rounded border bg-muted/40 p-2 text-xs space-y-2">
-                          <p>
-                            <span className="font-medium">{p.keyword}</span>
-                            {' — Google (India) rank: '}
-                            {!r ? 'not checked yet' : r.error ? r.error : r.position ? `#${r.position}` : `not in top ${r.checked || 30}`}
-                            {r?.url ? <span className="text-muted-foreground break-all"> ({r.url})</span> : null}
-                          </p>
-                          {!s && <p className="text-muted-foreground">SERP detail not fetched yet; it arrives with the next rank check of this keyword.</p>}
-                          {s && (
-                            <>
-                              <details className="rounded border bg-background p-2">
-                                <summary className="cursor-pointer font-medium">Top pages ({s.organic.length})</summary>
-                                <ol className="mt-1 list-decimal pl-5 space-y-1">
-                                  {s.organic.map((o) => (
-                                    <li key={o.position}>
-                                      <span className="font-medium">{o.title || o.domain}</span>
-                                      <span className="text-muted-foreground"> — {o.domain}</span>
-                                      <div className="break-all text-muted-foreground">{o.url}</div>
-                                      {o.snippet && <div>{o.snippet}</div>}
-                                    </li>
-                                  ))}
-                                </ol>
-                              </details>
-                              <details className="rounded border bg-background p-2">
-                                <summary className="cursor-pointer font-medium">People also ask ({s.peopleAlsoAsk.length})</summary>
-                                {s.peopleAlsoAsk.length ? (
-                                  <ul className="mt-1 list-disc pl-5 space-y-1">
-                                    {s.peopleAlsoAsk.map((q) => (
-                                      <li key={q.question}>
-                                        <span className="font-medium">{q.question}</span>
-                                        {q.answer && <div className="text-muted-foreground">{q.answer}</div>}
-                                      </li>
-                                    ))}
-                                  </ul>
-                                ) : (
-                                  <p className="mt-1 text-muted-foreground">No PAA box on this SERP.</p>
-                                )}
-                              </details>
-                              <details className="rounded border bg-background p-2">
-                                <summary className="cursor-pointer font-medium">AI Overview {s.aiOverview ? '' : '(none on this SERP)'}</summary>
-                                {s.aiOverview ? (
-                                  <div className="mt-1 space-y-1">
-                                    {s.aiOverview.text && <p>{s.aiOverview.text}</p>}
-                                    {s.aiOverview.sources.length > 0 && (
-                                      <div>
-                                        <p className="font-medium">Cited sources:</p>
-                                        <ul className="list-disc pl-5">
-                                          {s.aiOverview.sources.map((src) => (
-                                            <li key={src.url} className="break-all">{src.title || src.url} <span className="text-muted-foreground">{src.url}</span></li>
-                                          ))}
-                                        </ul>
-                                      </div>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <p className="mt-1 text-muted-foreground">Google showed no AI Overview for this keyword.</p>
-                                )}
-                              </details>
-                              <details className="rounded border bg-background p-2">
-                                <summary className="cursor-pointer font-medium">Related searches ({s.relatedSearches.length})</summary>
-                                {s.relatedSearches.length ? (
-                                  <ul className="mt-1 list-disc pl-5 space-y-0.5">
-                                    {s.relatedSearches.map((q) => <li key={q}>{q}</li>)}
-                                  </ul>
-                                ) : (
-                                  <p className="mt-1 text-muted-foreground">None returned.</p>
-                                )}
-                              </details>
-                            </>
-                          )}
-                          {t?.pages?.length ? (
-                            <details className="rounded border bg-background p-2">
-                              <summary className="cursor-pointer font-medium">Pages the coverage terms came from ({Math.min(t.pages.length, 5)})</summary>
-                              <ol className="mt-1 list-decimal pl-5 space-y-0.5">
-                                {t.pages.slice(0, 5).map((u) => (
-                                  <li key={u} className="break-all">{u}</li>
-                                ))}
-                              </ol>
-                            </details>
-                          ) : null}
-                        </div>
-                      );
-                    })()}
+function SerpView({ keyword, r, t, s }: { keyword: string; r?: RankRow; t?: TermsRow; s?: SerpDetail | null }) {
+  return (
+    <div className="space-y-2 rounded-lg border p-3 text-xs">
+      <p>
+        <span className="font-medium">{keyword}</span>
+        {' — Google (India) rank: '}
+        {!r ? 'not checked yet' : r.error ? r.error : r.position ? `#${r.position}` : `not in top ${r.checked || 30}`}
+        {r?.url ? <span className="text-muted-foreground break-all"> ({r.url})</span> : null}
+      </p>
+      {!s && <p className="text-muted-foreground">SERP detail not fetched yet; it arrives with the next rank check of this keyword.</p>}
+      {s && (
+        <>
+          <details className="rounded border bg-background p-2">
+            <summary className="cursor-pointer font-medium">Top pages ({s.organic.length})</summary>
+            <ol className="mt-1 list-decimal pl-5 space-y-1">
+              {s.organic.map((o) => (
+                <li key={o.position}>
+                  <span className="font-medium">{o.title || o.domain}</span>
+                  <span className="text-muted-foreground"> — {o.domain}</span>
+                  <div className="break-all text-muted-foreground">{o.url}</div>
+                  {o.snippet && <div>{o.snippet}</div>}
+                </li>
+              ))}
+            </ol>
+          </details>
+          <details className="rounded border bg-background p-2">
+            <summary className="cursor-pointer font-medium">People also ask ({s.peopleAlsoAsk.length})</summary>
+            {s.peopleAlsoAsk.length ? (
+              <ul className="mt-1 list-disc pl-5 space-y-1">
+                {s.peopleAlsoAsk.map((q) => (
+                  <li key={q.question}>
+                    <span className="font-medium">{q.question}</span>
+                    {q.answer && <div className="text-muted-foreground">{q.answer}</div>}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-1 text-muted-foreground">No PAA box on this SERP.</p>
+            )}
+          </details>
+          <details className="rounded border bg-background p-2">
+            <summary className="cursor-pointer font-medium">AI Overview {s.aiOverview ? '' : '(none on this SERP)'}</summary>
+            {s.aiOverview ? (
+              <div className="mt-1 space-y-1">
+                {s.aiOverview.text && <p>{s.aiOverview.text}</p>}
+                {s.aiOverview.sources.length > 0 && (
+                  <div>
+                    <p className="font-medium">Cited sources:</p>
+                    <ul className="list-disc pl-5">
+                      {s.aiOverview.sources.map((src) => (
+                        <li key={src.url} className="break-all">{src.title || src.url} <span className="text-muted-foreground">{src.url}</span></li>
+                      ))}
+                    </ul>
                   </div>
-                </details>
-              );
-            })}
-          </CardContent>
-        </Card>
+                )}
+              </div>
+            ) : (
+              <p className="mt-1 text-muted-foreground">Google showed no AI Overview for this keyword.</p>
+            )}
+          </details>
+          <details className="rounded border bg-background p-2">
+            <summary className="cursor-pointer font-medium">Related searches ({s.relatedSearches.length})</summary>
+            {s.relatedSearches.length ? (
+              <ul className="mt-1 list-disc pl-5 space-y-0.5">
+                {s.relatedSearches.map((q) => <li key={q}>{q}</li>)}
+              </ul>
+            ) : (
+              <p className="mt-1 text-muted-foreground">None returned.</p>
+            )}
+          </details>
+        </>
       )}
+      {t?.pages?.length ? (
+        <details className="rounded border bg-background p-2">
+          <summary className="cursor-pointer font-medium">Pages the coverage terms came from ({Math.min(t.pages.length, 5)})</summary>
+          <ol className="mt-1 list-decimal pl-5 space-y-0.5">
+            {t.pages.slice(0, 5).map((u) => (
+              <li key={u} className="break-all">{u}</li>
+            ))}
+          </ol>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
+// ---------- The brief in boxes: one box per pillar (same wording as Reports > SEO/AEO/GEO/SXO) ----------
+// Each list is sorted by what matters most; the top items are shown larger and highlighted, the rest small
+// behind "Show more".
+
+const range = (min: number | null, max: number | null) => (min == null ? '' : `${min}${max ? `-${max}` : '+'}`);
+
+type Item = { key: string; text: string; note?: string };
+
+function Ranked({ items, top, list = false }: { items: Item[]; top: number; list?: boolean }) {
+  const [more, setMore] = useState(false);
+  const main = items.slice(0, top);
+  const rest = items.slice(top);
+  if (!items.length) return null;
+  return (
+    <div className="space-y-1.5">
+      {list ? (
+        <ul className="space-y-1">
+          {main.map((x) => (
+            <li key={x.key} className="border-l-2 border-primary/60 pl-2 text-sm [overflow-wrap:anywhere]">
+              {x.text}
+              {x.note && <span className="text-xs text-muted-foreground"> {x.note}</span>}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="flex flex-wrap gap-1.5">
+          {main.map((x) => (
+            <span key={x.key} className="rounded-md bg-primary/10 px-2 py-0.5 text-sm font-medium [overflow-wrap:anywhere]">
+              {x.text}
+              {x.note && <span className="ml-1 text-xs font-normal text-muted-foreground">{x.note}</span>}
+            </span>
+          ))}
+        </div>
+      )}
+      {more && rest.length > 0 && (
+        list ? (
+          <ul className="space-y-0.5 pl-2.5 text-xs text-muted-foreground">
+            {rest.map((x) => (
+              <li key={x.key} className="[overflow-wrap:anywhere]">
+                {x.text}
+                {x.note && <span> {x.note}</span>}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <div className="flex flex-wrap gap-1">
+            {rest.map((x) => (
+              <span key={x.key} className="rounded border px-1.5 py-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                {x.text}
+                {x.note && <span> {x.note}</span>}
+              </span>
+            ))}
+          </div>
+        )
+      )}
+      {rest.length > 0 && (
+        <button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" onClick={() => setMore((m) => !m)}>
+          {more ? 'Show less' : `Show ${rest.length} more`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function PillarBox({ title, sub, empty, children }: { title: string; sub: string; empty: boolean; children: React.ReactNode }) {
+  return (
+    <div className="min-w-0 space-y-3 rounded-lg border p-3 text-xs">
+      <div>
+        <p className="text-sm font-semibold">{title}</p>
+        <p className="text-muted-foreground">{sub}</p>
+      </div>
+      {empty ? <p className="text-muted-foreground">No data for this keyword in this run.</p> : children}
+    </div>
+  );
+}
+
+function BoxPart({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+      {children}
+    </div>
+  );
+}
+
+const byNum = <T,>(f: (x: T) => number | null | undefined, asc = false) => (a: T, b: T) => {
+  const x = f(a);
+  const y = f(b);
+  if (x == null && y == null) return 0;
+  if (x == null) return 1;
+  if (y == null) return -1;
+  return asc ? x - y : y - x;
+};
+
+function LabPillars({ s }: { s: LabSections }) {
+  const { seo, aeo, geo, sxo } = s;
+  const rankText = (r: number | null, where: string) => (r === null ? null : r ? `#${r} in ${where}` : `not in ${where} top results`);
+  const ranks = [rankText(seo.ourRank.us, 'US'), rankText(seo.ourRank.india, 'India')].filter(Boolean).join(' · ');
+  const hl = s.headline;
+  return (
+    <div className="grid gap-3 md:grid-cols-2">
+      {hl && (
+        <div className="md:col-span-2">
+          <PillarBox title="Blog headline" sub="Terms the title must use (from the titles ranking now)" empty={false}>
+            <BoxPart label="Must use">
+              <Ranked top={1} items={[{ key: `kw:${hl.primary}`, text: hl.primary, note: 'primary keyword' }]} />
+              <p className="text-muted-foreground">{hl.rule}</p>
+            </BoxPart>
+            <BoxPart label="Terms the top titles share">
+              {hl.mustUse.length ? (
+                <Ranked
+                  top={5}
+                  items={[...hl.mustUse].sort(byNum((t) => t.titles)).map((t) => ({ key: t.term, text: t.term, note: `${t.titles}/${t.of} titles${t.inKeyword ? ' · in keyword' : ''}` }))}
+                />
+              ) : (
+                <p className="text-muted-foreground">Not enough top titles in this run to compare.</p>
+              )}
+            </BoxPart>
+            {hl.topTitles.length > 0 && (
+              <BoxPart label={`Titles ranking now (${hl.topTitles.length})`}>
+                <Ranked list top={3} items={hl.topTitles.map((t, i) => ({ key: `${i}`, text: t }))} />
+              </BoxPart>
+            )}
+          </PillarBox>
+        </div>
+      )}
+
+      <PillarBox title="SEO" sub="Rankings and search traffic (the classic Google results)" empty={false}>
+        <BoxPart label="Primary keyword">
+          <Ranked top={1} items={[{ key: seo.primary, text: seo.primary }]} />
+          {seo.placement && <p className="text-muted-foreground">{seo.placement}</p>}
+        </BoxPart>
+        {seo.terms.length > 0 && (
+          <BoxPart label={`Coverage terms (priority ${Math.min(12, seo.terms.length)} of ${seo.terms.length})`}>
+            <Ranked top={12} items={seo.terms.map((t) => ({ key: t.term, text: t.term, note: range(t.min, t.max) || undefined }))} />
+          </BoxPart>
+        )}
+        {seo.secondary.length > 0 && (
+          <BoxPart label="Secondary keywords">
+            <Ranked top={3} items={[...seo.secondary].sort(byNum((k) => k.volume)).map((k) => ({ key: k.keyword, text: k.keyword, note: k.volume ? `${k.volume}/mo` : undefined }))} />
+          </BoxPart>
+        )}
+        {seo.tracked.length > 0 && (
+          <BoxPart label="Tracked in SE Ranking">
+            <Ranked top={3} items={[...seo.tracked].sort(byNum((k) => k.position || null, true)).map((k) => ({ key: k.keyword, text: k.keyword, note: k.position ? `#${k.position}` : undefined }))} />
+          </BoxPart>
+        )}
+        {seo.related.length > 0 && (
+          <BoxPart label="Related searches">
+            <Ranked top={3} items={seo.related.map((k) => ({ key: k, text: k }))} />
+          </BoxPart>
+        )}
+        {seo.top.length > 0 && (
+          <BoxPart label={`Google top results${seo.market ? ` (${seo.market})` : ''}${ranks ? ` · usaindiacfo.com ${ranks}` : ''}`}>
+            <Ranked list top={3} items={seo.top.map((r) => ({ key: `${r.position}-${r.link}`, text: `${r.position}. ${r.title}`, note: r.link }))} />
+          </BoxPart>
+        )}
+      </PillarBox>
+
+      <PillarBox title="AEO" sub="Answer engines: question searches, People Also Ask and FAQs" empty={!aeo.faq.length && !aeo.paa.length && !aeo.searched.length}>
+        {aeo.faq.length > 0 && (
+          <BoxPart label="FAQ questions (planned)">
+            <Ranked list top={4} items={aeo.faq.map((q) => ({ key: q.question, text: q.question, note: q.source ? `(${q.source})` : undefined }))} />
+          </BoxPart>
+        )}
+        {aeo.paa.length > 0 && (
+          <BoxPart label="People also ask (Google)">
+            <Ranked list top={3} items={[...aeo.paa].sort(byNum((q) => q.markets.length)).map((q) => ({ key: q.question, text: q.question, note: q.markets.length ? `(${q.markets.join(', ')})` : undefined }))} />
+          </BoxPart>
+        )}
+        {aeo.searched.length > 0 && (
+          <BoxPart label="Questions people search (SE Ranking)">
+            <Ranked list top={3} items={[...aeo.searched].sort(byNum((q) => q.volume)).map((q) => ({ key: q.question, text: q.question, note: q.volume ? `${q.volume}/mo` : undefined }))} />
+          </BoxPart>
+        )}
+      </PillarBox>
+
+      <PillarBox title="GEO" sub="Generative AI: AI Overviews and answers from ChatGPT, Gemini and others" empty={!geo.overview && !geo.facts.length}>
+        {geo.overview && geo.overview.points.length > 0 && (
+          <BoxPart label="Google AI Overview points (cover each, more accurately)">
+            <Ranked list top={3} items={geo.overview.points.map((pt, i) => ({ key: `${i}`, text: pt }))} />
+          </BoxPart>
+        )}
+        {geo.overview && geo.overview.cited.length > 0 && (
+          <BoxPart label="Sites the AI Overview cites">
+            <Ranked top={5} items={geo.overview.cited.map((h) => ({ key: h, text: h }))} />
+            <p className="text-muted-foreground">{geo.overview.citesUs ? 'It already cites usaindiacfo.com.' : 'It does not cite usaindiacfo.com yet.'}</p>
+          </BoxPart>
+        )}
+        {geo.facts.length > 0 && (
+          <BoxPart label={`Verified facts to reuse (${geo.facts.length})`}>
+            <Ranked list top={3} items={geo.facts.map((f, i) => ({ key: `${i}`, text: f.claim, note: f.source }))} />
+          </BoxPart>
+        )}
+      </PillarBox>
+
+      <PillarBox title="SXO" sub="Search experience: whether visits from search engage, convert and find the page easy to use" empty={false}>
+        <BoxPart label="Length target">
+          <p className="text-sm">{sxo.length ? `${sxo.length.min}-${sxo.length.max} words (top pages median ${sxo.length.median})` : <span className="text-xs text-muted-foreground">No length target this run.</span>}</p>
+        </BoxPart>
+        <BoxPart label="Call to action">
+          <p className="text-sm font-medium">{sxo.cta.service}</p>
+          {sxo.cta.text && <p className="text-muted-foreground">{sxo.cta.text}</p>}
+        </BoxPart>
+        {sxo.internalLinks.length > 0 && (
+          <BoxPart label={`Internal links (${sxo.internalLinks.length})`}>
+            <Ranked list top={3} items={sxo.internalLinks.map((l) => ({ key: l.url, text: l.title, note: l.url }))} />
+          </BoxPart>
+        )}
+        {sxo.ownPages.length > 0 && (
+          <BoxPart label="Our pages already ranking (avoid a near-duplicate)">
+            <Ranked
+              list
+              top={3}
+              items={[...sxo.ownPages].sort(byNum((o) => o.impressions)).map((o) => ({ key: `${o.query}-${o.url}`, text: `"${o.query}"`, note: `${o.url} (position ${o.position}, ${o.impressions} impressions)` }))}
+            />
+          </BoxPart>
+        )}
+      </PillarBox>
     </div>
   );
 }

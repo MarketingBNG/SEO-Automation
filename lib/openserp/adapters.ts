@@ -1,7 +1,9 @@
 // Adapter layer: the same function names and return shapes as lib/serphouse.ts, lib/surfer.ts and lib/seranking.ts in
 // SEO-Automation, so the app can switch over one function at a time with no change in its callers.
-import { searchFirst, searchAll, hostOf, type Feature } from './client';
-import { getTermsForKeyword as terms, unwrapRedirect } from './terms';
+import { searchFirst, searchAll, hostOf, proxyFor, type Feature } from './client';
+import { isWebshareProxy, webshareBudget } from './webshareProxy';
+import { fetch as proxiedFetch, ProxyAgent } from 'undici';
+import { getTermsForKeyword as terms, unwrapRedirect, isEngineLink } from './terms';
 import { difficulty } from './difficulty';
 import { cacheGet, cachePut, guarded } from './guard';
 import { history, readKeywords } from './tracker';
@@ -57,15 +59,27 @@ export async function liveSearch({ q, loc = 'India' }: { q: string; domain?: str
   }
   const f = r.features || [];
   const ai = of(f, 'ai_summary')[0];
+  // Google's answer box ("Featured snippet from the web"), in SerpHouse's featured_snippet shape (the
+  // strategy's serpFeatureCounts reads .link); its link is unwrapped from Google's /url?q= redirect.
+  const fsf = of(f, 'featured_snippet')[0];
+  const fsRaw = String(fsf?.links?.[0]?.url || '');
+  const fsOpen = fsRaw ? unwrapRedirect(fsRaw.startsWith('/') ? `https://www.google.com${fsRaw}` : fsRaw) : '';
+  const fsLink = fsOpen && !isEngineLink(fsOpen) ? fsOpen : ''; // an unresolved Google redirect tells us nothing
+  const featured_snippet = fsf ? { title: fsf.links?.[0]?.title || '', snippet: fsf.text || (fsf.items || []).map((i) => i.title || i.text || '').join('; '), link: fsLink, url: fsLink, list: (fsf.items || []).map((i) => i.title || i.text || '') } : null;
   let paa = of(f, 'people_also_ask', 'related_questions').flatMap((x) => (x.items || []).map((i) => ({ question: (i.title || '').trim(), answer: i.text || '', link: i.link as string | undefined }))).filter((p) => p.question);
   // No PAA box from any engine: typed questions from autocomplete stand in (empty answer marks them).
   if (!paa.length) paa = (await suggestQuestions(q).catch(() => [] as string[])).map((question) => ({ question, answer: '', link: undefined }));
   return {
     results: {
       results: {
-        organic: r.results.map((x) => ({ position: x.rank, title: x.title, link: x.url, url: x.url, snippet: x.snippet, domain: x.domain })),
+        // An unresolved engine redirect (google.co.in/goto?url=...) is no use to the writer and must not be opened from
+        // this network: the bare domain stands in (no https://, so lib/topLength.ts does not fetch it as a page).
+        organic: r.results.map((x) => { const link = isEngineLink(x.url) && x.domain ? x.domain : x.url; return { position: x.rank, title: x.title, link, url: link, snippet: x.snippet, domain: x.domain }; }),
         people_also_ask: paa,
+        ...(featured_snippet ? { featured_snippet } : {}),
         related_searches: of(f, 'related_searches').flatMap((x) => (x.items || []).map((i) => ({ query: (i.title || i.text || '').trim() }))).filter((x) => x.query),
+        // SerpHouse's own name and shape, which lib/researchBrief.ts formatBrief and lib/blogKeywords.ts read.
+        related_search: of(f, 'related_searches').flatMap((x) => (x.items || []).map((i) => ({ title: (i.title || i.text || '').trim() }))).filter((x) => x.title),
         ai_overview: ai ? { contents: [{ snippet: ai.text || '' }, ...(ai.items || []).length ? [{ snippet: '', list: (ai.items || []).map((i) => ({ title: i.title || '', snippet: i.text || '' })) }] : []], references: (ai.links || []).map((l) => ({ link: l.url, title: l.title })) } : undefined,
       },
     },
@@ -125,6 +139,11 @@ async function autocomplete(q: string): Promise<string[]> {
   // Bing and DuckDuckGo suggestion endpoints (no Google). Bing answers [query, [suggestions]], DuckDuckGo [{phrase}].
   // Only strings are kept: a malformed answer must not reach (and be cached for) the callers that split() them.
   const strs = (a: unknown): string[] => (Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string' && !!x.trim()) : []);
+  // Strict: autocomplete also leaves through a Webshare address; with none, it is skipped, never sent direct.
+  const proxy = await proxyFor().catch(() => '');
+  if (!proxy || !(await isWebshareProxy(proxy)) || !(await webshareBudget()).ok) return [];
+  const dispatcher = new ProxyAgent(proxy);
+  const fetch = (url: string, init: { headers: Record<string, string>; signal: AbortSignal }) => proxiedFetch(url, { ...init, dispatcher });
   const out = await guarded('suggest', async () => {
     const bing = await fetch(`https://api.bing.com/osjson.aspx?query=${encodeURIComponent(q)}`, { headers: UA, signal: AbortSignal.timeout(15000) }).then((r) => r.json()).catch(() => null) as any;
     const bs = strs(bing?.[1]);

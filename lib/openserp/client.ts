@@ -1,15 +1,6 @@
-import { guarded, cacheGet, cachePut, reportBlock, reportOk, EngineBlocked } from './guard';
-import { resolveProxyUrl, buildOpenSerpHeaders, quarantineProxy, clearProxyQuarantine, getActiveProxyCount } from './webshareProxy';
-
-function proxyLaneKey(proxyUrl: string): string | undefined {
-  if (!proxyUrl) return undefined;
-  try {
-    const u = new URL(proxyUrl);
-    return `${u.hostname}:${u.port || 'default'}`;
-  } catch {
-    return proxyUrl.replace(/:\/\/([^:@]+):([^@]+)@/, '://$1:***@').slice(0, 48);
-  }
-}
+import { guarded, cacheGet, cachePut, reportBlock, reportOk, EngineBlocked, isLanePaused, laneLastUsedAt, lanePausedUntil } from './guard';
+import { resolveProxyUrl, resolveProxyPool, proxyLane, buildOpenSerpHeaders, isWebshareProxy, webshareBudget } from './webshareProxy';
+import { isNonRetryableRankError, isTransientBlockError } from '../seolab/indiaRankPolicy';
 // Module 1: thin client for a self-hosted OpenSerp server (openserp/, github.com/karust/openserp).
 // No API key and no per-search billing. Set OPENSERP_URL (default http://127.0.0.1:7000) and, when the
 // server sits behind a proxy pool, OPENSERP_PROXY_URL (sent as a header, see openserp/docs/openapi.yaml).
@@ -48,106 +39,199 @@ export function isUnrelatedSerp(query: string, results: SerpResult[]): boolean {
 
 const base = () => (process.env.OPENSERP_URL || 'http://127.0.0.1:7000').replace(/\/+$/, '');
 
-// Region tags. Bing localises results by the exit address, so a US search should leave from a US address and an India search from an
-// Indian one. OPENSERP_PROXY_US and OPENSERP_PROXY_IN each hold ONE proxy URL (no pool, no rotation, no failover to another address).
-// A region with no proxy set goes direct, which from an Indian network is the India view. A search with no region uses OPENSERP_PROXY_URL if set.
+// One Webshare address for callers that only need to know a proxy exists (stats, tracker labels).
+// search() itself rotates through the whole Webshare pool (resolveProxyPool) and never goes direct.
 export async function proxyFor(region?: string, engine?: string): Promise<string> {
   return resolveProxyUrl(region, engine);
 }
 
-type SearchOpts = { limit?: number; lang?: string; region?: string; extract?: number; timeoutMs?: number; site?: string; fresh?: boolean };
+type SearchOpts = { limit?: number; lang?: string; region?: string; extract?: number; timeoutMs?: number; site?: string; fresh?: boolean; start?: number; stopAt?: string };
 
 // One engine, up to `limit` organic results (OpenSerp allows 1-100). extract=N also returns the page text
 // of the top N results as Markdown, which is what the terms module reads.
+// Answers from the last 5 minutes, whatever the disk-cache rules said (a short Google page is never put on
+// disk). The rank route asks for the same SERP twice in a row (rank, then SERP detail), and this keeps the
+// second ask from becoming a second paid search.
+const recent = new Map<string, { at: number; value: SerpResponse }>();
 export async function search(engine: Engine, text: string, o: SearchOpts = {}): Promise<SerpResponse> {
+  const mk = JSON.stringify([engine, text, o.limit ?? 10, o.lang, o.region, o.extract, o.site, o.start || 0]);
+  const m = o.fresh ? undefined : recent.get(mk);
+  if (m && Date.now() - m.at < 5 * 60_000) return m.value;
+  const r = await searchOnce(engine, text, o);
+  if (!r.error && r.results.length) {
+    recent.set(mk, { at: Date.now(), value: r });
+    if (recent.size > 500) recent.delete(recent.keys().next().value as string);
+  }
+  return r;
+}
+
+async function searchOnce(engine: Engine, text: string, o: SearchOpts = {}): Promise<SerpResponse> {
   if (engine === 'google' && !googleAllowed()) return { engine, results: [], error: 'Google is paused until 6 pm IST (OPENSERP_GOOGLE_FROM)' };
-  const key = { engine, text, limit: o.limit ?? 10, lang: o.lang, region: o.region, extract: o.extract, site: o.site };
+  const key = { engine, text, limit: o.limit ?? 10, lang: o.lang, region: o.region, extract: o.extract, site: o.site, ...(o.start ? { start: o.start } : {}) };
   const hit = o.fresh ? null : cacheGet<SerpResponse>(key);
   if (hit) return hit;
+  // Google stopped honouring num= (results per page), so a limit above 10 used to come back as one page:
+  // 8-9 organic results ("not in top 9"), or fewer than 8 on a page full of boxes ("incomplete SERP").
+  // So a deeper Google search is fetched page by page (start=0, 10, 20 ...), each page its own search
+  // through the Webshare rotation, and the pages are joined and ranked 1..N.
+  if (engine === 'google' && (o.limit ?? 10) > 10 && o.start === undefined && !o.extract) return googlePages(text, o, key);
   const q = new URLSearchParams({ text, limit: String(Math.min(100, Math.max(1, o.limit ?? 10))) });
+  if (o.start) q.set('start', String(o.start));
   if (o.lang) q.set('lang', o.lang);
   if (o.region) q.set('region', o.region);
   if (o.site) q.set('site', o.site);
   if (o.extract) q.set('extract', String(Math.min(5, o.extract)));
-
-  const activeCount = await getActiveProxyCount(o.region).catch(() => 0);
-  const maxAttempts = engine === 'google' ? Math.max(1, Math.min(activeCount || 1, 5)) : 1;
-  let lastError = `OpenSerp ${engine}: proxy pool exhausted`;
-  let exhausted = false;
-
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    let proxy = '';
+  // Strict Webshare-only, with rotation and bypass (the design in lib/seolab/indiaRankPolicy.ts):
+  //  - every search leaves through an address from the Webshare API list; with none, it is refused,
+  //    never sent from this network (OpenSerp has no global proxy, so no header would mean direct)
+  //  - each address is its own guard lane: its own gap, its own breaker; the engine-wide daily cap counts them all
+  //  - a captcha / 429 / block / empty page rests only that address (15, 45, 120 min: LAB_LANE_BREAKER_MIN) and the search moves to the next one
+  //  - a timeout or 502/503/504 moves to the next address without resting it
+  //  - a bad request (400 bad proxy / bad parameter) fails at once: another address would get the same answer
+  // Monthly Webshare data budget: no search once today's share (or the month) is used up.
+  const budget = await webshareBudget();
+  if (!budget.ok) return { engine, results: [], error: `BUDGET_EXCEEDED: ${budget.reason}` };
+  const rawPool = await resolveProxyPool(o.region).catch(() => [] as string[]);
+  // Resting addresses go to the back; among the rest, the one used longest ago goes first (a stable sort
+  // keeps the region-first, round-robin order for ties). So consecutive searches spread over the free
+  // addresses instead of queueing on the first free one and waiting out its gap.
+  const resting = (u: string) => !isLanePaused(engine) && isLanePaused(engine, proxyLane(u));
+  const pool = [...rawPool].sort((x, y) => Number(resting(x)) - Number(resting(y)) || laneLastUsedAt(engine, proxyLane(x)) - laneLastUsedAt(engine, proxyLane(y)));
+  if (!pool.length) {
+    return { engine, results: [], error: `PROXY_REQUIRED: No Webshare proxy available for region=${o.region || 'default'}. Check WEBSHARE_API_TOKEN; searches never go direct.` };
+  }
+  // At most 3 addresses per round (each try loads a page and costs data); the page then waits for an address to rest.
+  const maxTries = Math.max(1, Math.min(pool.length, Number(process.env.OPENSERP_PROXY_MAX_RETRIES) || 3));
+  type Step = { done: SerpResponse } | { next: string };
+  let tried = 0;
+  let lastReason = '';
+  for (const proxy of pool) {
+    if (tried >= maxTries) break;
+    const lane = proxyLane(proxy);
+    if (!isLanePaused(engine) && isLanePaused(engine, lane)) continue; // this address is resting; the next one goes
+    const headers = buildOpenSerpHeaders(proxy);
+    if (!headers['X-Proxy-URL'] || !(await isWebshareProxy(proxy))) continue;
+    tried++;
+    let step: Step;
     try {
-      proxy = await proxyFor(o.region, engine);
-      const headers: Record<string, string> = { ...buildOpenSerpHeaders(proxy) };
-
-      const lane = engine === 'google' ? proxyLaneKey(proxy) : undefined;
-      const res = await guarded(engine, async () => {
-        const resp = await fetch(`${base()}/${engine}/search?${q}`, { headers, signal: AbortSignal.timeout(o.timeoutMs ?? 120000) });
-        const json: any = await resp.json().catch(() => ({}));
-        const rawText = JSON.stringify(json);
-        const isBlockStatus = [403, 429, 502, 503].includes(resp.status);
-        const blocked = resp.status === 429 || (isBlockStatus && /captcha|block|rate|denied|unusual|too many/i.test(rawText));
-
-        if (blocked) {
-          const ttl = resp.status === 429 || resp.status === 403 ? 15 * 60_000 : 5 * 60_000;
-          quarantineProxy(proxy, ttl);
-          return { kind: 'blocked' as const, status: resp.status, error: `OpenSerp ${engine}: blocked by the engine (${resp.status})` };
+      step = await guarded(engine, async (): Promise<Step> => {
+        let res = await fetch(`${base()}/${engine}/search?${q}`, { headers, signal: AbortSignal.timeout(o.timeoutMs ?? 120000) });
+        let json: any = await res.json().catch(() => ({}));
+        // 503 circuit_open is OpenSerp's own ENGINE-wide breaker, not this address: every other address would
+        // get the same answer at once and burn the round. config.yaml keeps it from tripping on rotation; if it
+        // is open anyway, wait out its short recovery (5 s there) and ask again through the same address.
+        if (res.status === 503 && /circuit_open|circuit breaker/i.test(JSON.stringify(json))) {
+          await new Promise((r) => setTimeout(r, 6000));
+          res = await fetch(`${base()}/${engine}/search?${q}`, { headers, signal: AbortSignal.timeout(o.timeoutMs ?? 120000) });
+          json = await res.json().catch(() => ({}));
         }
-
-        if (!resp.ok) {
-          return { kind: 'error' as const, status: resp.status, error: `OpenSerp ${engine} ${resp.status}: ${json.error?.message || json.error || resp.statusText}` };
+        const message = String(json.error?.message || json.message || json.error || res.statusText || '');
+        const blocked = [403, 429, 502, 503].includes(res.status) && /captcha|block|rate|denied|unusual|too many/i.test(JSON.stringify(json));
+        if (blocked || res.status === 429) { reportBlock(engine, lane); return { next: `blocked (${res.status})` }; }
+        if (!res.ok) {
+          const err = { status: res.status, message: `${message} ${JSON.stringify(json)}` };
+          if (isNonRetryableRankError(err)) return { done: { engine, results: [], error: `OpenSerp ${engine} ${res.status}: ${message}` } };
+          if (isTransientBlockError(err)) return { next: `${res.status} ${message}` };
+          return { done: { engine, results: [], error: `OpenSerp ${engine} ${res.status}: ${message}` } };
         }
-
+        // OpenSerp sends sponsored rows in the same list with ad:true / type:"ad". They are split off so they never count as an organic rank.
         const all: SerpResult[] = (json.results || []).map((r: any, i: number) => ({
           rank: r.rank ?? r.position?.organic ?? i + 1, engine, title: r.title || '', url: r.url || '', domain: r.domain || hostOf(r.url || r.display_url), snippet: r.snippet || r.description || '', extracted: r.extracted,
           ad: r.ad === true || r.type === 'ad',
         }));
         const results = all.filter((r) => !r.ad), ads = all.filter((r) => r.ad);
-
-        if (!results.length) {
-          quarantineProxy(proxy, 10 * 60_000);
-          return { kind: 'empty' as const, results, error: `OpenSerp ${engine}: empty page (probably blocked)` };
-        }
-
-        clearProxyQuarantine(proxy);
+        // A later Google page with no results means Google has no more results for this query: not a block.
+        if (!results.length && o.start) return { done: { engine, results: [], features: [], ads } };
+        // An empty first page for a normal query usually means a silent block of this address.
+        if (!results.length) { reportBlock(engine, lane); return { next: 'empty page (probably blocked)' }; }
         reportOk(engine, lane);
         const out: SerpResponse = { engine, results, features: (json.serp_features || []) as Feature[], ads };
-        if (isUnrelatedSerp(text, results)) { out.unrelated = true; return { kind: 'ok' as const, out }; }
-        if (engine === 'google' && results.length < 8) { out.incomplete = true; return { kind: 'ok' as const, out }; }
+        if (isUnrelatedSerp(text, results)) { out.unrelated = true; return { done: out }; } // flagged, not cached
+        if (engine === 'google' && results.length < 8) { out.incomplete = true; return { done: out }; } // short Google page: usable features, not cached
         cachePut(key, out);
-        return { kind: 'ok' as const, out };
-      }, lane ? { lane } : undefined);
-
-      if (res.kind === 'ok') return res.out;
-      lastError = res.error;
-      if (res.kind === 'blocked' || res.kind === 'empty') {
-        exhausted = true;
-        continue;
-      }
-      return { engine, results: [], error: res.error };
+        return { done: out };
+      }, { lane });
     } catch (e: any) {
       if (e instanceof EngineBlocked) {
+        // This address is resting or hit its own cap: try the next one. Engine-wide pause or cap: stop.
+        if (e.message.startsWith(`${engine}:`)) { lastReason = 'address resting'; continue; }
         return { engine, results: [], error: e.message };
       }
-      if (proxy) quarantineProxy(proxy, 3 * 60_000);
-      lastError = `OpenSerp ${engine}: ${e?.message || e}`;
-      if (/PROXY_REQUIRED/i.test(String(e?.message || e))) {
-        return { engine, results: [], error: lastError };
-      }
+      const err = { code: e?.code || e?.cause?.code, message: `${e?.name || ''} ${e?.message || e}` };
+      if (isTransientBlockError(err)) { lastReason = String(e?.message || e); continue; }
+      return { engine, results: [], error: `OpenSerp ${engine}: ${e?.message || e}` };
     }
+    if ('done' in step) return step.done;
+    lastReason = step.next;
   }
-
-  if (exhausted && engine === 'google') {
-    const remaining = await getActiveProxyCount(o.region).catch(() => 0);
-    if (remaining === 0) {
-      reportBlock(engine);
-      return { engine, results: [], error: `${lastError}; proxy pool exhausted, paused` };
-    }
-  }
-
-  return { engine, results: [], error: lastError };
+  return {
+    engine,
+    results: [],
+    error: `PROXY_ROTATION_EXHAUSTED: ${engine} for region=${o.region || 'default'}: tried ${tried} of ${pool.length} Webshare addresses, none answered${lastReason ? ` (last: ${lastReason})` : ''}. Blocked addresses rest and are tried again later.`,
+  };
 }
+
+// One Google page that has to arrive. When every Webshare address failed or is resting, it waits for the
+// first address to come back from its rest and tries again, up to LAB_GOOGLE_WAIT_MAX_MIN (default 20) of
+// waiting in all. An engine-wide stop (daily cap, engine breaker, Google switched off) is returned at once.
+async function googlePageMustArrive(text: string, o: SearchOpts, start: number): Promise<SerpResponse> {
+  const deadline = Date.now() + Math.max(0, Number(process.env.LAB_GOOGLE_WAIT_MAX_MIN ?? 20)) * 60000;
+  // Rounds of up to 3 addresses each (LAB_GOOGLE_PAGE_ROUNDS, default 3), so a page never burns data on
+  // more than ~9 captcha pages; between rounds it waits at least a minute or until a resting address is back.
+  const rounds = Math.max(1, Number(process.env.LAB_GOOGLE_PAGE_ROUNDS) || 3);
+  for (let round = 1; ; round++) {
+    const page = await search('google', text, { ...o, limit: 10, start, fresh: o.fresh });
+    if (!page.error || page.results.length) return page;
+    const retryable = /PROXY_ROTATION_EXHAUSTED|timeout|timed out|blocked|empty page/i.test(page.error) && !/cap of/i.test(page.error);
+    if (!retryable || isLanePaused('google')) return page;
+    const lanes = (await resolveProxyPool(o.region).catch(() => [] as string[])).map(proxyLane);
+    const backAt = Math.min(...lanes.map((l) => lanePausedUntil('google', l) || Date.now()));
+    const waitMs = Math.max(60_000, backAt - Date.now() + 1000);
+    if (round >= rounds || !lanes.length || Date.now() + waitMs > deadline) return page;
+    await new Promise((r) => setTimeout(r, waitMs));
+  }
+}
+
+// Joins Google pages (10 a page) into one SERP of up to `limit` organic results. Every page goes through
+// googlePageMustArrive, so a captcha on one address only delays the page, it does not drop it.
+// Only if a page still cannot arrive after the wait does the row show what was fetched ("not in top N"),
+// and such a partial SERP is not cached, so the next run completes it.
+// Google running out of results (a short or empty page) ends the walk early.
+async function googlePages(text: string, o: SearchOpts, key: object): Promise<SerpResponse> {
+  const want = Math.min(100, o.limit ?? 10);
+  const results: SerpResult[] = [];
+  const ads: SerpResult[] = [];
+  const seen = new Set<string>();
+  let features: Feature[] | undefined;
+  let partial = false;
+  // stopAt: the site whose rank is wanted. Once it shows up, the deeper pages cannot change its rank, so they are skipped.
+  const stopHost = (o.stopAt || '').toLowerCase();
+  const isStop = (d: string) => !!stopHost && (d === stopHost || d.endsWith(`.${stopHost}`));
+  for (let start = 0; start < want; start += 10) {
+    const page = await googlePageMustArrive(text, o, start);
+    if (page.error && !page.results.length) {
+      if (start === 0) return page;
+      partial = true;
+      break;
+    }
+    if (start === 0) features = page.features;
+    for (const r of page.results) {
+      const id = `${r.domain}|${r.title}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      results.push({ ...r, rank: results.length + 1 });
+    }
+    ads.push(...(page.ads ?? []));
+    if (page.results.length < 5) break; // Google has no more pages for this query
+    if (results.some((r) => isStop(r.domain))) break; // the site is found: deeper pages cannot change its rank
+  }
+  const out: SerpResponse = { engine: 'google', results: results.slice(0, want), features, ads };
+  if (isUnrelatedSerp(text, out.results)) { out.unrelated = true; return out; }
+  if (out.results.length < 8) { out.incomplete = true; return out; }
+  if (!partial) cachePut(key, out);
+  return out;
+}
+
 // All three engines at once. An engine that fails comes back with an error and no results; the others still count.
 export async function searchAll(text: string, o: SearchOpts = {}, list: Engine[] = engines()) {
   return Promise.all(list.map((e) => search(e, text, o)));

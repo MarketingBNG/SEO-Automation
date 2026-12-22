@@ -91,8 +91,8 @@ export const PAGES: { key: string; label: string }[] = [
 const ALL_PAGES = PAGES.map((p) => p.key);
 const HIDDEN_PAGES: Record<Role, string[]> = {
   admin: [],
-  manager: ['settings', 'seolab'],
-  analyst: ['team', 'settings', 'seolab'],
+  manager: ['settings'],
+  analyst: ['team', 'settings'],
   tester: ['team', 'seolab'],
   user: ['sitecontent', 'keywords', 'topics', 'drafts', 'audit', 'renewal', 'revenue', 'overall', 'seo', 'aeo', 'geo', 'sxo', 'training', 'meetings', 'activity', 'learning', 'team', 'settings', 'seolab'],
 };
@@ -167,6 +167,11 @@ export function actionFor(method: string, path: string): Action | null {
     if (/^\/api\/learning$/.test(p)) return 'content.work';
     // Connecting an account (OAuth), raw Fireflies transcripts and paid live lookups from Settings.
     if (/^\/api\/(gbp|zoho)\/(auth-url|oauth-callback)|^\/api\/fireflies\/transcripts|^\/api\/(serphouse|pagespeed)\/check/.test(p)) return 'settings.change';
+    // SEO Lab, the writers' part: this month's keywords, a keyword's blog prompt, its Retry (rank and terms for that
+    // keyword, within the guard's daily cap) and the lab strategy's plan: content work, like Write a blog.
+    if (/^\/api\/seolab\/(keywords|prompt|rank|terms|strategy)$/.test(p)) return 'content.work';
+    // The rest of SEO Lab (raw SERP data, the brief, the Update strategy check): admin and tester.
+    if (/^\/api\/seolab\//.test(p)) return 'settings.change';
     return null;
   }
 
@@ -189,6 +194,10 @@ export function actionFor(method: string, path: string): Action | null {
   // authenticate with the SEB session cookie and are allowed through the proxy separately.
   if (/^\/api\/seb\//.test(p)) return null;
   if (/^\/api\/seranking\/topup/.test(p)) return 'settings.change';
+  // SEO Lab: checking a written blog is content work; building the lab strategy (a paid Claude call) and the
+  // Update strategy check are the admin's (settings.change: admin and tester).
+  if (/^\/api\/seolab\/check$/.test(p)) return 'content.work';
+  if (/^\/api\/seolab\//.test(p)) return 'settings.change';
   // Post my blog: saving to Drafts is content work; posting live also needs blog.publish_now (checked
   // in lib/myBlog.ts, which knows whether the person asked to post or to save).
   if (/^\/api\/my-blog(\/banner)?$/.test(p)) return 'content.work';
@@ -243,6 +252,8 @@ export function isPaidRead(method: string, path: string, search: URLSearchParams
   if (m !== 'GET' && m !== 'HEAD') return false;
   const p = path.replace(/\/+$/, '');
   if (/^\/api\/seranking\/(ai-visibility|research)$/.test(p)) return true;
+  // SEO Lab: a blog prompt (SE Ranking research) and a keyword's rank / terms (Google searches through Webshare).
+  if (/^\/api\/seolab\/(prompt|rank|terms|brief)$/.test(p)) return true;
   const sp = typeof search === 'string' ? new URLSearchParams(search) : search;
   return /^\/api\/performance\/explain$/.test(p) && sp.get('fresh') === '1';
 }

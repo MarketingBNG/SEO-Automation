@@ -1,7 +1,8 @@
 // Module 3: Surfer clone. Reads the pages that rank for a keyword and works out which words and phrases
 // they use, and how often. Output matches lib/surfer.ts getTermsForKeyword: { editorId, terms: [{ term, target_range: { min, max } }] },
 // so lib/researchBrief.ts and lib/blogKeywords.ts can switch over without changes.
-import { searchFirst, engines, hostOf, type SerpResult, type Engine } from './client';
+import { searchFirst, hostOf, googleAllowed, type SerpResult, type Engine } from './client';
+import { cacheGet, cachePut } from './guard';
 
 const STOP = new Set(('a an and are as at be but by for from has have he her his i if in into is it its of on or our she so than that the their them then there these they this to was we were what when which who will with you your not can do does how more most also about up out all any been being just like may one only other over some such their very would should could').split(' '));
 
@@ -147,15 +148,75 @@ async function fetchPageText(url: string, timeoutMs = 15000): Promise<string | n
   } catch { return null; }
 }
 
+// A ranking page's text, read WITHOUT the Webshare proxy (these are the ranked websites, not a search engine,
+// so they do not need the proxy's data): OpenSerp's extractor with no proxy header (OpenSerp has no global
+// proxy, so it fetches from this network and can render script-only pages), then a plain fetch as fallback.
+async function readPageDirect(url: string): Promise<string | null> {
+  // Never open a search engine's own link (an unresolved Google /goto or Bing redirect) from this network:
+  // all search-engine traffic leaves through Webshare only. Such a result is skipped.
+  if (isEngineLink(url)) return null;
+  try {
+    const base = (process.env.OPENSERP_URL || 'http://127.0.0.1:7000').replace(/\/+$/, '');
+    const res = await fetch(`${base}/extract?${new URLSearchParams({ url, mode: 'auto', format: 'json' })}`, { signal: AbortSignal.timeout(45000) });
+    if (res.ok) {
+      const j: any = await res.json().catch(() => ({}));
+      const text = String(j.markdown || j.text || j.content || '');
+      if (text.length >= 600) return text;
+    }
+  } catch {}
+  return fetchPageText(url);
+}
+
+// Country words in a keyword are its intent ("company registration in usa from india" is about the USA): a page
+// that never names the country is about something else (seen: Indian company-law pages for that keyword, which
+// still had 3 of its 4 words). Bare "us" counts only as the capitalised abbreviation, not the pronoun.
+const US = (t: string) => /\bUSA?\b|\bU\.S\./.test(t) || /\b(america|american|united states)\b/i.test(t);
+const PLACES: Record<string, (t: string) => boolean> = {
+  usa: US, us: US, america: US, american: US,
+  india: (t) => /\bindian?\b/i.test(t),
+  uk: (t) => /\bUK\b|\bU\.K\./.test(t) || /\b(united kingdom|britain|british)\b/i.test(t),
+  uae: (t) => /\bUAE\b/.test(t) || /\b(dubai|emirates)\b/i.test(t),
+  dubai: (t) => /\b(dubai|uae)\b/i.test(t),
+  canada: (t) => /\bcanad(a|ian)\b/i.test(t),
+  singapore: (t) => /\bsingapore\b/i.test(t),
+  australia: (t) => /\baustralian?\b/i.test(t),
+  germany: (t) => /\b(germany|german)\b/i.test(t),
+};
+const namesPlaces = (keyword: string, text: string) => tokens(keyword).filter((w) => PLACES[w]).every((w) => PLACES[w](text));
+
+// A link on a search engine's own host (google.*, bing.com, duckduckgo.com ...): a redirect wrapper that was
+// not resolved to the real page. Opening it would be a request to the engine from this network.
+export const isEngineLink = (u: string) => /(^|\.)(google\.[a-z.]+|bing\.com|duckduckgo\.com|yandex\.[a-z.]+|baidu\.com|ecosia\.org)$/i.test(hostOf(u));
+
 const MEDIA_HOST = /(^|\.)(google|bing|duckduckgo|youtube|pinterest|facebook|instagram|reddit|quora|wikipedia)\./i;
+
+// Terms change slowly (they come from competitors' pages), so a keyword's terms are kept for 30 days
+// (LAB_TERMS_CACHE_DAYS). Within that time asking again costs no search and no proxy data.
+const termsCacheHours = () => Math.max(1, Number(process.env.LAB_TERMS_CACHE_DAYS) || 30) * 24;
+const termsCacheKey = (keyword: string, region: string, n: number) => ({ terms: keyword.toLowerCase().trim(), region, n });
+// True when the keyword's terms are still kept (fetched within the last 30 days): asking costs nothing.
+// Terms built from another engine's results (Google refused that day) are kept 1 day, not 30: the next day's
+// Google page 1 (what the rank check reads) replaces them.
+function keptTerms<T extends { basedOn?: string }>(key: unknown): T | null {
+  const v = cacheGet<T>(key, termsCacheHours());
+  if (v && v.basedOn && v.basedOn !== 'google' && !cacheGet<T>(key, 24)) return null;
+  return v;
+}
+export function hasKeptTerms(keyword: string, region = 'IN'): boolean {
+  return keptTerms(termsCacheKey(keyword, region, 5)) !== null;
+}
 
 export async function getTermsForKeyword(keyword: string, o: { pages?: number; region?: string } = {}) {
   const n = Math.min(5, o.pages ?? 5);
+  const termsKey = termsCacheKey(keyword, o.region ?? 'IN', n);
+  const kept = keptTerms<{ editorId: null; source: string; basedOn?: string; pages: string[]; terms: ReturnType<typeof buildTerms> }>(termsKey);
+  if (kept) return kept;
   // Keep only pages that really are about the keyword: not search engines or media sites, and the text must contain most of the keyword's words.
   const kw = tokens(keyword).filter((w) => !STOP.has(w) && w.length > 1);
   const relevant = (x: SerpResult) => {
     if (MEDIA_HOST.test(x.domain)) return false;
     const have = new Set(tokens(x.extracted!.content!));
+    if (!namesPlaces(keyword, `${x.title || ''} ${x.extracted!.content!}`)) return false;
     return kw.length === 0 || kw.filter((w) => have.has(w)).length / kw.length >= 0.6;
   };
   const read = (r: { results: SerpResult[] }) => r.results.filter((x) => x.extracted?.content && !x.extracted.error && relevant(x));
@@ -163,27 +224,47 @@ export async function getTermsForKeyword(keyword: string, o: { pages?: number; r
   // every page. So pages are GATHERED across attempts (fresh retry past the cache, then the other engine first),
   // never thrown away, and a result the extractor could not read is fetched directly as a fallback.
   const got = new Map<string, SerpResult>();
+  const usedEngines = new Set<string>(); // which engines' results the kept pages came from
   let lastError = '';
-  for (const attempt of [{}, { fresh: true }, { fresh: true, order: [...engines()].reverse() }] as { fresh?: boolean; order?: Engine[] }[]) {
-    const r = await searchFirst(keyword, { limit: 10, extract: n, region: o.region ?? 'IN', fresh: attempt.fresh }, attempt.order);
-    if (r.error) { lastError = r.error; continue; }
-    // Redirect URLs (google /url?q=, bing /ck/a, ddg /l/?uddg=) are resolved first, so the real host is what
-    // MEDIA_HOST and relevant() see, and the real page is what the fallback fetches. Dedupe is by normalized
-    // URL, so http/https, www. and utm params never count the same page twice.
-    const results = r.results.map((x) => { const u = unwrapRedirect(x.url); return u === x.url ? x : { ...x, url: u, domain: hostOf(u) || x.domain }; });
-    for (const x of read({ results })) { const k = normalizeUrl(x.url); if (!got.has(k)) got.set(k, x); }
+  // The SERP comes from Google page 1 first: the rank check already fetched it, so it is usually a cache hit
+  // (no new search). No extract= on the search: page text is read directly (readPageDirect), not through the proxy.
+  // Redirect URLs (google /url?q=, bing /ck/a, ddg /l/?uddg=) are resolved first, so the real host is what
+  // MEDIA_HOST and relevant() see, and the real page is what the fallback fetches. Dedupe is by normalized
+  // URL, so http/https, www. and utm params never count the same page twice.
+  const take = async (list: SerpResult[], engine: string) => {
+    const results = list.map((x) => { const u = unwrapRedirect(x.url); return u === x.url ? x : { ...x, url: u, domain: hostOf(u) || x.domain }; });
+    for (const x of read({ results })) { const k = normalizeUrl(x.url); if (!got.has(k)) { got.set(k, x); usedEngines.add(engine); } }
     for (const x of results) { // the extractor failed on these: read them ourselves, best-ranked first
       if (got.size >= n) break;
       const k = normalizeUrl(x.url);
       if (got.has(k) || (x.extracted?.content && !x.extracted.error) || MEDIA_HOST.test(x.domain)) continue;
-      const content = await fetchPageText(x.url);
+      const content = await readPageDirect(x.url);
       if (!content) continue;
       const y = { ...x, extracted: { content } };
-      if (relevant(y)) got.set(k, y);
+      if (relevant(y)) { got.set(k, y); usedEngines.add(engine); }
     }
+  };
+  // First the Google India page 1 the rank check saved today (seolab_serp_snapshots): no search, no proxy data.
+  if ((o.region ?? 'IN') === 'IN') {
+    const snap = await import('../seolab/serpStore').then((m) => m.getSerpSnapshot(keyword, 'google', 'IN')).catch(() => null);
+    if (snap && !snap.degraded && snap.serp?.organic?.length && Date.now() - new Date(snap.fetchedAt).getTime() < 24 * 3600000) {
+      await take(snap.serp.organic.map((x: any) => ({ rank: x.position, engine: 'google', title: x.title || '', url: x.url, domain: x.domain || hostOf(x.url), snippet: x.snippet || '' }) as SerpResult), 'google');
+    }
+  }
+  const firstOrder: Engine[] = googleAllowed() ? ['google', 'bing'] : ['bing'];
+  for (const attempt of (got.size >= 3 ? [] : [{ order: firstOrder }, { fresh: true, order: firstOrder }, { fresh: true, order: [...firstOrder].reverse() }]) as { fresh?: boolean; order?: Engine[] }[]) {
+    const r = await searchFirst(keyword, { limit: 10, region: o.region ?? 'IN', fresh: attempt.fresh }, attempt.order);
+    if (r.error) { lastError = r.error; continue; }
+    // Bing through a proxy sometimes answers with results for another query (seen: thesaurus pages for "hate").
+    // Such a page is flagged unrelated by the client; its pages would only be read and thrown away.
+    if (r.unrelated) { lastError = `${r.engine} answered with results for a different query`; continue; }
+    await take(r.results, r.engine);
     if (got.size >= 3) break;
   }
   const withText = [...got.values()].slice(0, n);
   if (withText.length < 3) throw new Error(lastError || `Only ${withText.length} ranking page(s) could be read for "${keyword}"; need at least 3`);
-  return { editorId: null, source: 'openserp', pages: withText.map((x) => x.url), terms: buildTerms(withText.map((x) => x.extracted!.content!)) };
+  const basedOn = usedEngines.size === 1 && usedEngines.has('google') ? 'google' : [...usedEngines].join('+');
+  const result = { editorId: null, source: 'openserp', basedOn, pages: withText.map((x) => x.url), terms: buildTerms(withText.map((x) => x.extracted!.content!)) };
+  cachePut(termsKey, result);
+  return result;
 }

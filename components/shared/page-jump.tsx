@@ -22,6 +22,9 @@ function sections(root: HTMLElement): Item[] {
 
 export function PageJump({ rootId }: { rootId: string }) {
   const [items, setItems] = useState<Item[]>([]);
+  // A page can show the row with fewer cards by putting data-sections-min="<n>" on its outer element
+  // (SEO Lab does); every other page keeps the 4-card rule.
+  const [min, setMin] = useState(4);
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
 
@@ -35,7 +38,10 @@ export function PageJump({ rootId }: { rootId: string }) {
       clearInterval(wait);
       const read = () => {
         clearTimeout(t);
-        t = setTimeout(() => setItems(sections(root)), 300);
+        t = setTimeout(() => {
+          setItems(sections(root));
+          setMin(Number(root.querySelector('[data-sections-min]')?.getAttribute('data-sections-min')) || 4);
+        }, 300);
       };
       read();
       obs = new MutationObserver(read);
@@ -61,7 +67,7 @@ export function PageJump({ rootId }: { rootId: string }) {
     setOpen(false);
   };
 
-  const many = items.length >= 4;
+  const many = items.length >= min;
   return (
     <>
       {many && (

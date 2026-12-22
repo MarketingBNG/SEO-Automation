@@ -2,8 +2,10 @@
 // Calls the clone read-only; all pacing/caps live in lib/openserp/guard.ts and are never overridden here.
 // Besides the rank row it returns the SERP detail SerpHouse gives the blog pipeline (top pages,
 // People Also Ask, AI Overview, related searches) from the same cached search - no extra budget.
-// Results are also saved as DB snapshots (seolab_serp_snapshots): a fresh snapshot (<24h) answers
-// without any search, and when a live fetch fails the last snapshot is returned marked degraded.
+// Results are also saved as DB snapshots (seolab_serp_snapshots): a snapshot from the same day (India time)
+// answers without any search, so the daily run checks every keyword once a day and later clicks cost nothing.
+// When a live check fails (data budget, captcha on every address, outage) the last good snapshot is kept and
+// returned marked degraded; a failed check never overwrites good data.
 import { NextRequest, NextResponse } from 'next/server';
 import { checkRank } from '@/lib/openserp/rank';
 import { usage } from '@/lib/openserp/guard';
@@ -16,6 +18,8 @@ export const runtime = 'nodejs';
 
 const ALLOWED_ENGINES = new Set(['google', 'bing']);
 const TTL_MS = 24 * 60 * 60 * 1000;
+// Calendar day in India time: a snapshot from yesterday evening is not "today's" even if under 24 h old.
+const istDay = (d: Date | string | number) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
 // The SERP features of the (already cached) search, shaped like SerpHouse's live search result.
 function serpDetail(r: { results: { rank: number; title: string; url: string; domain: string; snippet?: string }[]; features?: Feature[] } | undefined) {
@@ -53,7 +57,9 @@ export async function GET(req: NextRequest) {
 
   // DB-first: a fresh, non-degraded snapshot answers without touching the clone or the budget.
   const existing = await getSerpSnapshot(keyword, 'google', 'IN').catch(() => null);
-  const isFresh = existing ? Date.now() - new Date(existing.fetchedAt).getTime() < TTL_MS : false;
+  const isFresh = existing
+    ? Date.now() - new Date(existing.fetchedAt).getTime() < TTL_MS && istDay(existing.fetchedAt) === istDay(Date.now())
+    : false;
   if (!forceFresh && existing && isFresh && !existing.degraded) {
     return NextResponse.json({ row: existing.row, serp: existing.serp, usage: usage(), cached: true, fetchedAt: existing.fetchedAt });
   }
@@ -66,12 +72,25 @@ export async function GET(req: NextRequest) {
       region: 'IN',
       retryMissing,
     });
-    // Same query and options as checkRank just used, so this is served from the 24h disk cache
-    // (no second paid-equivalent search); it only unlocks the SERP features for the UI.
-    const serpRaw = await searchAll(keyword, { limit: 30, region: 'IN' }, [...engines]).catch(() => []);
+    // Same query and depth as checkRank just used, so this is served from the cache (disk, or the client's
+    // 5-minute memory): no second search, it only unlocks the SERP features for the UI.
+    const serpRaw = await searchAll(keyword, { limit: rows[0]?.depth ?? 30, region: 'IN' }, [...engines]).catch(() => []);
     const best = serpRaw.find((x) => x.engine === 'google' && !x.error) || serpRaw.find((x) => !x.error);
     const row = rows[0] ?? null;
     const detail = serpDetail(best);
+
+    // The live check failed but an earlier good result exists: keep it (not overwritten) and say why.
+    if ((!row || row.error) && existing && !existing.degraded) {
+      return NextResponse.json({
+        row: existing.row,
+        serp: existing.serp,
+        usage: usage(),
+        cached: true,
+        degraded: true,
+        fetchedAt: existing.fetchedAt,
+        warning: row?.error || 'live check failed; showing the last good result',
+      });
+    }
 
     if (row || detail) {
       await saveSerpSnapshot({
