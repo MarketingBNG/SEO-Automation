@@ -1,5 +1,5 @@
 import { guarded, cacheGet, cachePut, reportBlock, reportOk, EngineBlocked, isLanePaused, laneLastUsedAt, lanePausedUntil } from './guard';
-import { resolveProxyUrl, resolveProxyPool, proxyLane, buildOpenSerpHeaders, isWebshareProxy, webshareBudget } from './webshareProxy';
+import { resolveProxyUrl, resolveProxyPool, proxyLane, buildOpenSerpHeaders, isWebshareProxy, webshareBudget, rememberSession } from './webshareProxy';
 import { isNonRetryableRankError, isTransientBlockError } from '../seolab/indiaRankPolicy';
 // Module 1: thin client for a self-hosted OpenSerp server (openserp/, github.com/karust/openserp).
 // No API key and no per-search billing. Set OPENSERP_URL (default http://127.0.0.1:7000) and, when the
@@ -109,7 +109,17 @@ async function searchOnce(engine: Engine, text: string, o: SearchOpts = {}): Pro
     return { engine, results: [], error: `PROXY_REQUIRED: No Webshare proxy available for region=${o.region || 'default'}. Check WEBSHARE_API_TOKEN; searches never go direct.` };
   }
   // At most 3 addresses per round (each try loads a page and costs data); the page then waits for an address to rest.
-  const maxTries = Math.max(1, Math.min(pool.length, Number(process.env.OPENSERP_PROXY_MAX_RETRIES) || 3));
+  // Residential: every session of the pool (LAB_RES_CAPTCHA_TRIES), each a new home IP. A captcha there does not rest
+  // the country at once (all sessions share its lane): the next new IP is tried, and only when every try of this
+  // search got a captcha (about 75 KB each) does the country rest.
+  const resPool = proxyLane(pool[0]).startsWith('res:');
+  const maxTries = resPool ? pool.length : Math.max(1, Math.min(pool.length, Number(process.env.OPENSERP_PROXY_MAX_RETRIES) || 3));
+  let resBlocks = 0;
+  const blockedTry = async (proxy: string, lane: string, why: string): Promise<{ next: string }> => {
+    if (resPool) { rememberSession(proxy, false); resBlocks++; return { next: `${why}; next try from a new IP` }; }
+    await reportBlock(engine, lane);
+    return { next: why };
+  };
   type Step = { done: SerpResponse } | { next: string };
   let tried = 0;
   let lastReason = '';
@@ -136,7 +146,7 @@ async function searchOnce(engine: Engine, text: string, o: SearchOpts = {}): Pro
         }
         const message = String(json.error?.message || json.message || json.error || res.statusText || '');
         const blocked = [403, 429, 502, 503].includes(res.status) && /captcha|block|rate|denied|unusual|too many/i.test(JSON.stringify(json));
-        if (blocked || res.status === 429) { await reportBlock(engine, lane); return { next: `blocked (${res.status})` }; }
+        if (blocked || res.status === 429) return blockedTry(proxy, lane, `blocked (${res.status})`);
         if (!res.ok) {
           const err = { status: res.status, message: `${message} ${JSON.stringify(json)}` };
           if (isNonRetryableRankError(err)) return { done: { engine, results: [], error: `OpenSerp ${engine} ${res.status}: ${message}` } };
@@ -152,8 +162,9 @@ async function searchOnce(engine: Engine, text: string, o: SearchOpts = {}): Pro
         // A later Google page with no results means Google has no more results for this query: not a block.
         if (!results.length && o.start) return { done: { engine, results: [], features: [], ads } };
         // An empty first page for a normal query usually means a silent block of this address.
-        if (!results.length) { await reportBlock(engine, lane); return { next: 'empty page (probably blocked)' }; }
+        if (!results.length) return blockedTry(proxy, lane, 'empty page (probably blocked)');
         await reportOk(engine, lane);
+        rememberSession(proxy, true);
         const out: SerpResponse = { engine, results, features: (json.serp_features || []) as Feature[], ads };
         if (isUnrelatedSerp(text, results)) { out.unrelated = true; return { done: out }; } // flagged, not cached
         // A short Google page (ads, bank or map boxes push organic results off it) is what Google shows for the
@@ -175,15 +186,25 @@ async function searchOnce(engine: Engine, text: string, o: SearchOpts = {}): Pro
     if ('done' in step) return step.done;
     lastReason = step.next;
   }
+  // Residential: every try of this search got a captcha, so the country rests now (10, then 30, then 90 minutes).
+  if (resPool && resBlocks && resBlocks === tried) {
+    await reportBlock(engine, proxyLane(pool[0]));
+    return {
+      engine,
+      results: [],
+      error: `PROXY_ROTATION_EXHAUSTED: ${engine} showed a captcha to all ${tried} ${o.region === 'IN' ? 'India' : o.region || ''} home IPs tried for this search, so ${o.region === 'IN' ? 'India' : 'these'} searches rest for a while. Blocked addresses rest and are tried again later.`,
+    };
+  }
   // Nothing was tried because every address is resting after a block: say so, and when they are back, instead of
   // "tried 0 ... none answered", which read as if the addresses had been tried and failed.
   if (!tried && restingLanes.length) {
-    const backAt = Math.min(...(await Promise.all(restingLanes.map((l) => lanePausedUntil(engine, l).catch(() => 0)))).filter((t) => t > Date.now()));
+    const lanesResting = [...new Set(restingLanes)];
+    const backAt = Math.min(...(await Promise.all(lanesResting.map((l) => lanePausedUntil(engine, l).catch(() => 0)))).filter((t) => t > Date.now()));
     const at = Number.isFinite(backAt) ? new Date(backAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) + ' IST' : '';
     return {
       engine,
       results: [],
-      error: `PROXY_ROTATION_EXHAUSTED: ${engine} blocked the ${o.region === 'IN' ? 'India' : o.region || 'default'} Webshare address${restingLanes.length > 1 ? 'es' : ''} earlier (captcha or 429), so ${restingLanes.length > 1 ? 'they rest' : 'it rests'}${at ? ` until about ${at}` : ' for a while'}. No search was made and no data was used; Retry after that.`,
+      error: `PROXY_ROTATION_EXHAUSTED: ${engine} blocked the ${o.region === 'IN' ? 'India' : o.region || 'default'} Webshare address${lanesResting.length > 1 ? 'es' : ''} earlier (captcha or 429), so ${lanesResting.length > 1 ? 'they rest' : 'it rests'}${at ? ` until about ${at}` : ' for a while'}. No search was made and no data was used; Retry after that.`,
     };
   }
   return {

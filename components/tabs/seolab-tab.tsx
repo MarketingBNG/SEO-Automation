@@ -142,6 +142,7 @@ export default function SeoLabTab() {
   const [stamp, setStamp] = useState('');
   const [progress, setProgress] = useState('');
   const [capWhy, setCapWhy] = useState(''); // the limit message that paused the last run
+  const [extraBusy, setExtraBusy] = useState(false); // the admin's "Add 30 MB for today" call
   const [guard, setGuard] = useState<GuardUsage | null>(null);
   // The keywords of the last run, one row each. Each row's prompt is the lab brief (built on the row's
   // Build prompt button): the one prompt this page makes.
@@ -250,6 +251,22 @@ export default function SeoLabTab() {
       localStorage.setItem(SEOLAB_CACHE_KEY, JSON.stringify({ keywords, ranks, serps, terms, prompts, kwNotes }));
     } catch {}
   }, [keywords, ranks, serps, terms, prompts, kwNotes]);
+
+  // Admin only, when today's Webshare data share is used up: 30 MB more for today (once a day; app/api/seolab/data-extra).
+  async function addDataToday() {
+    setExtraBusy(true);
+    try {
+      const r = await labFetch('/api/seolab/data-extra', { method: 'POST' });
+      const failed = labError(r);
+      if (failed) { toast(failed); return; }
+      setCapWhy('');
+      toast(`${r.body.addedMb} MB added for today (${r.body.budget?.usedTodayMb ?? '?'} of ${r.body.budget?.todayMb ?? '?'} MB used). Press Get keyword data to carry on.`);
+    } catch (e: any) {
+      toast(String(e?.message || e));
+    } finally {
+      setExtraBusy(false);
+    }
+  }
 
   function toast(msg: string) {
     setCopied(msg);
@@ -582,7 +599,12 @@ export default function SeoLabTab() {
             </div>
           )}
           {isAdmin && (atCap || status === 'paused') && (
-            <p className="text-sm text-muted-foreground">{capText(capWhy) || <>Today&apos;s search budget is used up. Finished keywords are kept; the rest continue on the next run.</>}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="min-w-0 flex-1 text-sm text-muted-foreground">{capText(capWhy) || <>Today&apos;s search budget is used up. Finished keywords are kept; the rest continue on the next run.</>}</p>
+              {/Webshare daily data cap/i.test(capWhy) && (
+                <Button size="sm" variant="outline" disabled={extraBusy} onClick={addDataToday}>{extraBusy ? 'Adding…' : 'Add 30 MB for today'}</Button>
+              )}
+            </div>
           )}
 
           {/* Employees: the keyword list could not load (no strategy yet, or an error) */}

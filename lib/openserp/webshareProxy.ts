@@ -246,9 +246,25 @@ const MB = 1_000_000;
 // One-day extra for a run that cannot wait for tomorrow: WEBSHARE_EXTRA_TODAY_MB="YYYY-MM-DD:MB" (UTC date, at
 // most 200 MB) adds MB to that day's share only, and does nothing on any other day, so it ends by itself.
 // The month cap and its reserve still hold, and what it takes comes out of the days left (each gets a little less).
-function extraToday(dayStart: number): number {
+// The admin's "Add 30 MB for today" button (app/api/seolab/data-extra) stores the same kind of one-day extra in
+// the lab store under webshare-extra:<UTC date>; both add up.
+export const EXTRA_BUTTON_MB = 30;
+const extraKey = (dayStart: number) => `webshare-extra:${new Date(dayStart).toISOString().slice(0, 10)}`;
+export const todayStart = (now = Date.now()) => Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate());
+async function extraToday(dayStart: number): Promise<number> {
   const m = /^(\d{4}-\d{2}-\d{2}):(\d+(?:\.\d+)?)$/.exec((process.env.WEBSHARE_EXTRA_TODAY_MB || '').trim());
-  return m && m[1] === new Date(dayStart).toISOString().slice(0, 10) ? Math.min(200, Number(m[2])) * MB : 0;
+  const env = m && m[1] === new Date(dayStart).toISOString().slice(0, 10) ? Math.min(200, Number(m[2])) * MB : 0;
+  const stored = await import('@/lib/seolab/store').then((s) => s.kvGet<{ mb: number }>(extraKey(dayStart))).catch(() => null);
+  return env + Math.min(EXTRA_BUTTON_MB, Math.max(0, Number(stored?.value?.mb) || 0)) * MB;
+}
+// The admin's one-day extra: once a day, EXTRA_BUTTON_MB on top of today's share. false when already added today.
+export async function addExtraToday(by: string): Promise<boolean> {
+  const { kvGet, kvSet } = await import('@/lib/seolab/store');
+  const key = extraKey(todayStart());
+  if (Number((await kvGet<{ mb: number }>(key))?.value?.mb) > 0) return false;
+  await kvSet(key, { mb: EXTRA_BUTTON_MB, by, at: new Date().toISOString() });
+  budgetCache = null;
+  return true;
 }
 
 async function wsGet(path: string, token: string): Promise<any> {
@@ -273,7 +289,7 @@ export async function webshareBudget(): Promise<WebshareBudget> {
     const start = sub.start_date as string;
     const end = Date.parse(sub.end_date);
     const iso = (t: number) => new Date(t).toISOString().replace(/\.\d+Z$/, 'Z');
-    const dayStart = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate());
+    const dayStart = todayStart(now);
     const cycle = await wsGet(`stats/aggregate/?timestamp__gte=${encodeURIComponent(start)}&timestamp__lte=${iso(now)}`, token);
     const today = await wsGet(`stats/aggregate/?timestamp__gte=${iso(Math.max(dayStart, Date.parse(start)))}&timestamp__lte=${iso(now)}`, token);
     const usedBytes = Number(cycle.bandwidth_total || 0);
@@ -284,7 +300,7 @@ export async function webshareBudget(): Promise<WebshareBudget> {
     // quiet days is not spent in one burst later in the month. A one-day extra (WEBSHARE_EXTRA_TODAY_MB) still adds on top.
     const capRaw = Number(process.env.WEBSHARE_DAILY_CAP_MB ?? 30);
     const dailyCap = (Number.isFinite(capRaw) && capRaw >= 0 ? capRaw : 30) * MB;
-    const todayAllowanceBytes = Math.max(0, Math.min(leftAtDayStart, Math.min(dailyCap, leftAtDayStart / daysLeft) + extraToday(dayStart)));
+    const todayAllowanceBytes = Math.max(0, Math.min(leftAtDayStart, Math.min(dailyCap, leftAtDayStart / daysLeft) + (await extraToday(dayStart))));
     const mb = (b: number) => `${(b / MB).toFixed(1)} MB`;
     let reason: string | undefined;
     if (usedBytes >= limitBytes - reserve) reason = `Webshare monthly data cap of ${mb(limitBytes - reserve)} reached (${mb(usedBytes)} used of ${limitGb} GB, ${mb(reserve)} kept in reserve); resumes on ${sub.end_date.slice(0, 10)}`;
@@ -372,11 +388,27 @@ function residentialUrl(a: ResidentialAccess, country: string): string {
   return `http://${encodeURIComponent(user)}:${encodeURIComponent(a.pass)}@${a.host}:${a.port}`;
 }
 
-// Residential pool for one search: two sticky sessions (two different home IPs) in the region's country. The
-// second is only used when the first times out; a block rests the gateway lane, so the second is skipped then.
+// Residential pool for one search: LAB_RES_CAPTCHA_TRIES (default 6, at most 10) sticky sessions, each a different
+// home IP in the region's country. A captcha costs about 75 KB (a full results page about 2 MB), so on a captcha the
+// search moves straight to the next new IP instead of resting the whole country; only when every try of the search
+// got a captcha does the country rest (lib/openserp/client.ts). A session that got a results page is tried first
+// for the next searches for LAB_RES_KEEP_MIN minutes (default 15): the same home IP with its Google cookies, which
+// Google trusts more than a new visitor. It is dropped at its first captcha.
+const goodSession = new Map<string, { url: string; at: number }>();
+export function rememberSession(proxyUrl: string, ok: boolean): void {
+  const lane = proxyLane(proxyUrl);
+  if (!lane.startsWith("res:")) return;
+  if (ok) goodSession.set(lane, { url: proxyUrl, at: Date.now() });
+  else if (goodSession.get(lane)?.url === proxyUrl) goodSession.delete(lane);
+}
 async function residentialPool(region?: string): Promise<string[]> {
   const a = await residentialAccess();
   if (!a) return [];
   const country = residentialCountry(region);
-  return [residentialUrl(a, country), residentialUrl(a, country)];
+  const tries = Math.min(10, Math.max(1, Number(process.env.LAB_RES_CAPTCHA_TRIES) || 6));
+  const fresh = Array.from({ length: tries }, () => residentialUrl(a, country));
+  const keep = goodSession.get(`res:${a.host}:${a.port}:${country}`);
+  const keepMs = Math.max(0, Number(process.env.LAB_RES_KEEP_MIN ?? 15)) * 60_000;
+  if (keep && Date.now() - keep.at < keepMs && keep.url.includes(`@${a.host}:${a.port}`)) return [keep.url, ...fresh.slice(0, tries - 1)];
+  return fresh;
 }
