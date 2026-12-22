@@ -232,7 +232,7 @@ export async function getTermsForKeyword(keyword: string, o: { pages?: number; r
   // Redirect URLs (google /url?q=, bing /ck/a, ddg /l/?uddg=) are resolved first, so the real host is what
   // MEDIA_HOST and relevant() see, and the real page is what the fallback fetches. Dedupe is by normalized
   // URL, so http/https, www. and utm params never count the same page twice.
-  const take = async (list: SerpResult[], engine: string) => {
+  const take = async (list: SerpResult[], engine: string, rejected?: SerpResult[]) => {
     const results = list.map((x) => { const u = unwrapRedirect(x.url); return u === x.url ? x : { ...x, url: u, domain: hostOf(u) || x.domain }; });
     for (const x of read({ results })) { const k = normalizeUrl(x.url); if (!got.has(k)) { got.set(k, x); usedEngines.add(engine); } }
     for (const x of results) { // the extractor failed on these: read them ourselves, best-ranked first
@@ -243,13 +243,19 @@ export async function getTermsForKeyword(keyword: string, o: { pages?: number; r
       if (!content) continue;
       const y = { ...x, extracted: { content } };
       if (relevant(y)) { got.set(k, y); usedEngines.add(engine); }
+      else rejected?.push(y);
     }
   };
   // First the Google India page 1 the rank check saved today (seolab_serp_snapshots): no search, no proxy data.
   if ((o.region ?? 'IN') === 'IN') {
     const snap = await import('../seolab/serpStore').then((m) => m.getSerpSnapshot(keyword, 'google', 'IN')).catch(() => null);
     if (snap && !snap.degraded && snap.serp?.organic?.length && Date.now() - new Date(snap.fetchedAt).getTime() < 24 * 3600000) {
-      await take(snap.serp.organic.map((x: any) => ({ rank: x.position, engine: 'google', title: x.title || '', url: x.url, domain: x.domain || hostOf(x.url), snippet: x.snippet || '' }) as SerpResult), 'google');
+      // The rank check already judged this page to be Google's answer for the keyword. When not one of its sites passes
+      // the word and country filter ("american gst rate": Indian GST pages without the US, US sales tax pages without
+      // "gst"), its readable sites are used as they are, as Surfer reads Google's top pages, instead of a new search.
+      const snapRejected: SerpResult[] = [];
+      await take(snap.serp.organic.map((x: any) => ({ rank: x.position, engine: 'google', title: x.title || '', url: x.url, domain: x.domain || hostOf(x.url), snippet: x.snippet || '' }) as SerpResult), 'google', snapRejected);
+      if (!got.size) for (const y of snapRejected.slice(0, n)) { got.set(normalizeUrl(y.url), y); usedEngines.add('google'); }
     }
   }
   // Google only, as production (Surfer reads Google's top pages): no other engine is searched.

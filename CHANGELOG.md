@@ -5,6 +5,7 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 affects most: writer, fact-check, ops, seo, publisher, social.
 
 ## 2026-12-22
+- (seo) SEO Lab terms: when not one site of the saved Google page passes the word and country filter ("american gst rate": Indian GST pages without the US, US sales tax pages without "gst"), its readable sites are used as they are, as Surfer reads Google's top pages, instead of a new Google search that cost proxy data and met a captcha.
 - (seo) SEO Lab terms (Surfer clone): no minimum of 3 readable pages. Terms come from however many of the saved Google page's sites could be read (one is enough); a new Google search (proxy data) is made only when not one could be read. "Only 2 ranking page(s) could be read; need at least 3" no longer appears.
 - (seo) SEO Lab Get keyword data, rank to terms: keywords whose rank failed because India rests after captchas no longer get two 90 s "Recovery pass" waits that cannot help (the rest is 10 minutes or more); the run says until when and goes on to terms. A data-cap error on one keyword's terms no longer stops the terms of the others, which come from saved pages without proxy data.
 - (seo) SEO Lab: terms are fetched for every keyword whose Google page the rank check saved, not only for keywords whose blog is due within 14 days. They read that saved page and the sites directly, so they use no Webshare data (a run with rank 10/10 got terms for only 3).
