@@ -246,23 +246,28 @@ const MB = 1_000_000;
 // One-day extra for a run that cannot wait for tomorrow: WEBSHARE_EXTRA_TODAY_MB="YYYY-MM-DD:MB" (UTC date, at
 // most 200 MB) adds MB to that day's share only, and does nothing on any other day, so it ends by itself.
 // The month cap and its reserve still hold, and what it takes comes out of the days left (each gets a little less).
-// The admin's "Add 30 MB for today" button (app/api/seolab/data-extra) stores the same kind of one-day extra in
-// the lab store under webshare-extra:<UTC date>; both add up.
+// The admin's "Add 30 MB for today" button (app/api/seolab/data-extra) gives EXTRA_BUTTON_MB more than what was
+// already used today when it was pressed (stored in the lab store under webshare-extra:<UTC date>), so the full
+// 30 MB can be used even when the day had already gone past its share. Once a day; the month cap and reserve hold.
 export const EXTRA_BUTTON_MB = 30;
 const extraKey = (dayStart: number) => `webshare-extra:${new Date(dayStart).toISOString().slice(0, 10)}`;
 export const todayStart = (now = Date.now()) => Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate());
-async function extraToday(dayStart: number): Promise<number> {
+function envExtraToday(dayStart: number): number {
   const m = /^(\d{4}-\d{2}-\d{2}):(\d+(?:\.\d+)?)$/.exec((process.env.WEBSHARE_EXTRA_TODAY_MB || '').trim());
-  const env = m && m[1] === new Date(dayStart).toISOString().slice(0, 10) ? Math.min(200, Number(m[2])) * MB : 0;
-  const stored = await import('@/lib/seolab/store').then((s) => s.kvGet<{ mb: number }>(extraKey(dayStart))).catch(() => null);
-  return env + Math.min(EXTRA_BUTTON_MB, Math.max(0, Number(stored?.value?.mb) || 0)) * MB;
+  return m && m[1] === new Date(dayStart).toISOString().slice(0, 10) ? Math.min(200, Number(m[2])) * MB : 0;
 }
-// The admin's one-day extra: once a day, EXTRA_BUTTON_MB on top of today's share. false when already added today.
-export async function addExtraToday(by: string): Promise<boolean> {
+// Today's allowance from the admin's button: what was used when it was pressed plus EXTRA_BUTTON_MB (0 = not pressed).
+async function buttonAllowance(dayStart: number): Promise<number> {
+  const stored = await import('@/lib/seolab/store').then((s) => s.kvGet<{ mb: number; baseBytes?: number }>(extraKey(dayStart))).catch(() => null);
+  const mb = Math.min(EXTRA_BUTTON_MB, Math.max(0, Number(stored?.value?.mb) || 0));
+  return mb ? Math.max(0, Number(stored?.value?.baseBytes) || 0) + mb * MB : 0;
+}
+// The admin's one-day extra: once a day, EXTRA_BUTTON_MB on top of what was used so far today. false when already added.
+export async function addExtraToday(by: string, usedTodayBytes: number): Promise<boolean> {
   const { kvGet, kvSet } = await import('@/lib/seolab/store');
   const key = extraKey(todayStart());
   if (Number((await kvGet<{ mb: number }>(key))?.value?.mb) > 0) return false;
-  await kvSet(key, { mb: EXTRA_BUTTON_MB, by, at: new Date().toISOString() });
+  await kvSet(key, { mb: EXTRA_BUTTON_MB, baseBytes: Math.max(0, usedTodayBytes), by, at: new Date().toISOString() });
   budgetCache = null;
   return true;
 }
@@ -273,9 +278,9 @@ async function wsGet(path: string, token: string): Promise<any> {
   return res.json();
 }
 
-export async function webshareBudget(): Promise<WebshareBudget> {
+export async function webshareBudget({ fresh = false } = {}): Promise<WebshareBudget> {
   const now = Date.now();
-  if (budgetCache && now - budgetCache.at < 2 * 60_000) return budgetCache.value;
+  if (!fresh && budgetCache && now - budgetCache.at < 2 * 60_000) return budgetCache.value;
   const token = process.env.WEBSHARE_API_TOKEN?.trim();
   const fail = (reason: string): WebshareBudget => ({ ok: false, reason, limitBytes: 0, usedBytes: 0, usedTodayBytes: 0, todayAllowanceBytes: 0, cycleEnd: '' });
   if (!token) return fail('WEBSHARE_API_TOKEN is not set');
@@ -300,7 +305,8 @@ export async function webshareBudget(): Promise<WebshareBudget> {
     // quiet days is not spent in one burst later in the month. A one-day extra (WEBSHARE_EXTRA_TODAY_MB) still adds on top.
     const capRaw = Number(process.env.WEBSHARE_DAILY_CAP_MB ?? 30);
     const dailyCap = (Number.isFinite(capRaw) && capRaw >= 0 ? capRaw : 30) * MB;
-    const todayAllowanceBytes = Math.max(0, Math.min(leftAtDayStart, Math.min(dailyCap, leftAtDayStart / daysLeft) + (await extraToday(dayStart))));
+    const share = Math.max(Math.min(dailyCap, leftAtDayStart / daysLeft) + envExtraToday(dayStart), await buttonAllowance(dayStart));
+    const todayAllowanceBytes = Math.max(0, Math.min(leftAtDayStart, share));
     const mb = (b: number) => `${(b / MB).toFixed(1)} MB`;
     let reason: string | undefined;
     if (usedBytes >= limitBytes - reserve) reason = `Webshare monthly data cap of ${mb(limitBytes - reserve)} reached (${mb(usedBytes)} used of ${limitGb} GB, ${mb(reserve)} kept in reserve); resumes on ${sub.end_date.slice(0, 10)}`;
