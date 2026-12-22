@@ -4,7 +4,7 @@
 // GA4, Zoho and the database are the real tools; SERPHouse is replaced by the OpenSerp clone). The rest is production's
 // generateStrategy (lib/strategy/generate.ts), step for step: the same request to Claude through production's
 // callClaude (same model, effort and web-search budget, Testing mode and the credit pause respected, spend recorded
-// as feature 'seolab-strategy'), the same "write it out as JSON" retry, production's parseJson, buildPlan and
+// as feature 'seolab-strategy'), the same "write it out as JSON" retry, production's parseJson (with a lab repair for a small JSON slip, jsonRepair.ts), buildPlan and
 // validatePlan. Finished AI steps are saved (lib/aiReplay.ts), so a restart does not pay twice. The plan is kept in
 // Postgres table seolab_store only: no strategy row, no approval, nothing written to production's strategy tables.
 import { kvGet, kvSet, kvKeys } from '@/lib/seolab/store';
@@ -17,11 +17,12 @@ import { recallReadOnly } from '@/lib/seolab/memoryRead';
 import { gatherStrategyInputs } from '@/lib/seolab/strategy/inputs';
 import { serpStats, resetSerpStats } from '@/lib/seolab/labSerp';
 // Production helpers, imported unchanged: the same reply parser, plan builder and checks production runs on Claude's answer.
-import { parseJson, buildPlan } from '@/lib/strategy/generate';
+import { buildPlan } from '@/lib/strategy/generate';
 import { validatePlan } from '@/lib/strategy/core';
 import prisma from '@/lib/prisma';
 import { callClaude } from '@/lib/anthropic';
-import { withReplay, frozenInput, clearReplay } from '@/lib/aiReplay';
+import { withReplay, frozenInput, clearReplay, replayScope, requestHash } from '@/lib/aiReplay';
+import { parseLabJson } from '@/lib/seolab/strategy/jsonRepair';
 
 // COPY of the system prompt in lib/strategy/generate.ts (copied 2026-12-22; production's is not exported, and
 // exporting it would change the production file).
@@ -226,26 +227,36 @@ async function runLabStrategy(window, { onProgress, signal }: { onProgress?: (la
   const { text } = await callClaude(request.system, request.messages, signal, opts);
   let ai;
   try {
-    ai = parseJson(text);
+    // Production's parseJson first; a small syntax slip (an unescaped quote in a text) is repaired instead of
+    // throwing the research away (lib/seolab/strategy/jsonRepair.ts).
+    ai = parseLabJson(text).value;
   } catch {
     // Production: the research is kept and only the JSON is asked for again, without new web searches.
     let lastErr: any;
+    const convertSystem = labStrategySystemPrompt(siteUrl);
+    const convertMessages = [{ role: 'user', content: `${request.messages[0].content}\n\nYOUR RESEARCH NOTES FROM THE PREVIOUS STEP (use them, do not research again):\n${text.slice(-120000)}\n\nNow return ONLY the strategy as valid JSON between ===JSON=== and ===END===, in the exact shape from the instructions. No other text.` }];
+    const convertOpts = { ...opts, maxUses: 1, effort: 'high' };
     for (let attempt = 1; attempt <= 2 && !ai; attempt++) {
       if (signal?.aborted) throw new Error('Stopped by user');
       onProgress?.(`Turning the research into the strategy format (attempt ${attempt})`, 80);
-      const convert = await callClaude(
-        labStrategySystemPrompt(siteUrl),
-        [{ role: 'user', content: `${request.messages[0].content}\n\nYOUR RESEARCH NOTES FROM THE PREVIOUS STEP (use them, do not research again):\n${text.slice(-120000)}\n\nNow return ONLY the strategy as valid JSON between ===JSON=== and ===END===, in the exact shape from the instructions. No other text.` }],
-        signal,
-        { ...opts, maxUses: 1, effort: 'high' }
-      );
+      const convert = await callClaude(convertSystem, convertMessages, signal, convertOpts);
       try {
-        ai = parseJson(convert.text);
+        ai = parseLabJson(convert.text).value;
       } catch (e) {
         lastErr = e;
       }
     }
-    if (!ai) throw new Error(`Claude finished the research but did not return the strategy in the required format (${lastErr?.message}). Build again to retry.`);
+    if (!ai) {
+      // The research stays saved (the costly step, reused on the next build), but the unreadable format answer
+      // is dropped: kept, Build again would get the same broken answer back from the saved steps and fail at
+      // once without asking Claude again. Same key as callClaude's saved step (lib/anthropic.ts).
+      const scope = replayScope()?.scope;
+      if (scope) {
+        const hash = requestHash({ systemPrompt: convertSystem, userMessages: convertMessages, rest: convertOpts });
+        await prisma.ai_replay.deleteMany({ where: { scope, hash } }).catch(() => {});
+      }
+      throw new Error(`Claude finished the research but did not return the strategy in the required format (${lastErr?.message}). Build again to retry.`);
+    }
   }
 
   onProgress?.('Filling numbers from data and validating', 85);
