@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getToken } from 'next-auth/jwt';
-import { actionFor, allows, deniedMessage, isPaidRead, isPassiveWrite, isRole, roleAccess, type Access, type Grant } from '@/lib/permissions';
+import { actionFor, allowsRoute, deniedMessage, isPaidRead, isPassiveWrite, isRole, roleAccess, type Access, type Grant } from '@/lib/permissions';
 import { draftTokenAllows, hasDraftToken } from '@/lib/draftToken';
 import { cronAllows, hasCronSecret } from '@/lib/cronSecret';
 import { hasWorkToken, workTokenAllows } from '@/lib/workToken';
@@ -77,7 +77,7 @@ export async function proxy(req: NextRequest) {
       // when the database is down) the role's standard access applies.
       const access = (live ? live.access : (token.access as Access)) || roleAccess(role);
       const grants = live ? live.grants : (token.grants as Grant[]) || [];
-      if (action && role !== 'admin' && !allows(access, grants, action)) return NextResponse.json({ error: deniedMessage(action) }, { status: 403 });
+      if (action && role !== 'admin' && !allowsRoute(access, grants, action, pathname)) return NextResponse.json({ error: deniedMessage(action) }, { status: 403 });
       // Today's training not finished: writes outside the training wait (lib/trainingGate.ts; fails open).
       if (write) {
         const refused = await import('@/lib/trainingGate').then((m) => m.gateRefusal(req.method, pathname, token.email ? String(token.email) : null, role)).catch(() => null);

@@ -19,6 +19,7 @@ export function useRole() {
     loaded: !!data,
     can: (a: Action) => !blocked && (role === 'admin' || allows(access, grants, a)),
     // Pages are still shown to a blocked person (they can look, not act).
-    sees: (page: string) => role === 'admin' || allows(access, grants, `page:${page}`),
+    // SEO Lab full access also opens the SEO Lab page itself.
+    sees: (page: string) => role === 'admin' || allows(access, grants, `page:${page}`) || (page === 'seolab' && allows(access, grants, 'seolab.full')),
   };
 }
