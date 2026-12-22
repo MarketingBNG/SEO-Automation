@@ -16,7 +16,8 @@ import { methodNotAllowed } from '../../_lib/http';
 
 export const runtime = 'nodejs';
 
-const ALLOWED_ENGINES = new Set(['google', 'bing']);
+// Google only, as production (SERPHouse is Google).
+const ALLOWED_ENGINES = new Set(['google']);
 const TTL_MS = 24 * 60 * 60 * 1000;
 // Calendar day in India time: a snapshot from yesterday evening is not "today's" even if under 24 h old.
 const istDay = (d: Date | string | number) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
@@ -50,7 +51,7 @@ export async function GET(req: NextRequest) {
     ? rawEngines
         .split(',')
         .map((s) => s.trim().toLowerCase())
-        .filter((s): s is 'google' | 'bing' => ALLOWED_ENGINES.has(s))
+        .filter((s): s is 'google' => ALLOWED_ENGINES.has(s))
     : [];
 
   if (!keyword) return NextResponse.json({ error: 'keyword is required' }, { status: 400 });
@@ -61,7 +62,7 @@ export async function GET(req: NextRequest) {
     ? Date.now() - new Date(existing.fetchedAt).getTime() < TTL_MS && istDay(existing.fetchedAt) === istDay(Date.now())
     : false;
   if (!forceFresh && existing && isFresh && !existing.degraded) {
-    return NextResponse.json({ row: existing.row, serp: existing.serp, usage: usage(), cached: true, fetchedAt: existing.fetchedAt });
+    return NextResponse.json({ row: existing.row, serp: existing.serp, usage: await usage().catch(() => null), cached: true, fetchedAt: existing.fetchedAt });
   }
 
   try {
@@ -84,7 +85,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({
         row: existing.row,
         serp: existing.serp,
-        usage: usage(),
+        usage: await usage().catch(() => null),
         cached: true,
         degraded: true,
         fetchedAt: existing.fetchedAt,
@@ -105,21 +106,21 @@ export async function GET(req: NextRequest) {
       }).catch(() => {});
     }
 
-    return NextResponse.json({ row, serp: detail, usage: usage() });
+    return NextResponse.json({ row, serp: detail, usage: await usage().catch(() => null) });
   } catch (err: any) {
     // Live fetch failed: serve the last snapshot, clearly marked, instead of an error-only reply.
     if (existing) {
       return NextResponse.json({
         row: existing.row,
         serp: existing.serp,
-        usage: usage(),
+        usage: await usage().catch(() => null),
         cached: true,
         degraded: true,
         fetchedAt: existing.fetchedAt,
         warning: err?.message || 'live fetch failed; served the last stored snapshot',
       });
     }
-    return NextResponse.json({ error: err.message, usage: usage() }, { status: 500 });
+    return NextResponse.json({ error: err.message, usage: await usage().catch(() => null) }, { status: 500 });
   }
 }
 export { methodNotAllowed as POST, methodNotAllowed as PUT, methodNotAllowed as PATCH, methodNotAllowed as DELETE };

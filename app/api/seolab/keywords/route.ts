@@ -12,7 +12,7 @@ export const runtime = 'nodejs';
 
 export async function GET(req?: Request) {
   try {
-    // ?from=lab: the SEO Lab's own monthly strategy (built in parallel, the reply imported from Claude.ai;
+    // ?from=lab: the SEO Lab's own monthly strategy (built in parallel by the Claude API, the production way;
     // lib/seolab/strategy/prompt.ts). Default: the approved production strategy, as before.
     const fromLab = req ? new URL(req.url).searchParams.get('from') === 'lab' : false;
     let s: any;
@@ -48,7 +48,8 @@ export async function GET(req?: Request) {
     // Terms already kept (last 30 days) cost nothing, so they are always included. When no blog is due soon
     // (or the calendar is empty), up to LAB_TERMS_PER_DAY (default 5) keywords without kept terms are added
     // in priority order, so over the days every keyword gets its terms while the daily cost stays small.
-    const kept = keywords.filter((k) => hasKeptTerms(k));
+    const keptFlags = await Promise.all(keywords.map((k) => hasKeptTerms(k).catch(() => false)));
+    const kept = keywords.filter((_, i) => keptFlags[i]);
     const perDay = Math.max(0, Number(process.env.LAB_TERMS_PER_DAY ?? 5));
     const fill = due.length ? [] : keywords.filter((k) => !kept.includes(k)).slice(0, perDay);
     const termsKeywords = [...new Set<string>([...due, ...kept, ...fill])];

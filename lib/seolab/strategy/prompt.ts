@@ -6,9 +6,8 @@
 // callClaude (same model, effort and web-search budget, Testing mode and the credit pause respected, spend recorded
 // as feature 'seolab-strategy'), the same "write it out as JSON" retry, production's parseJson, buildPlan and
 // validatePlan. Finished AI steps are saved (lib/aiReplay.ts), so a restart does not pay twice. The plan is kept in
-// data/seolab/strategy/ only: no strategy row, no approval, nothing written to production's strategy tables.
-import fs from 'node:fs/promises';
-import path from 'node:path';
+// Postgres table seolab_store only: no strategy row, no approval, nothing written to production's strategy tables.
+import { kvGet, kvSet, kvKeys } from '@/lib/seolab/store';
 import { goalBlock } from '@/lib/goal';
 import { CORE_OBJECTIVE, SAFE_BACKLINK_METHODS, keywordKey, strategyWindow } from '@/lib/strategy/core';
 import { publicSite } from '@/lib/siteConnector';
@@ -137,14 +136,15 @@ Return ONLY JSON between ===JSON=== and ===END=== with this shape:
 }`;
 }
 
-export const STRATEGY_DIR = path.join(process.cwd(), 'data', 'seolab', 'strategy');
-const fileFor = (start: string) => path.join(STRATEGY_DIR, `strategy-${start}.json`);
-const inputsFor = (start: string) => path.join(STRATEGY_DIR, `inputs-${start}.json`);
+// Saved in Postgres (seolab_store): strategy:<window start> (the plan and its sources) and
+// strategy-inputs:<window start> (the data it was built from). Production's seo_strategies is never written.
+const keyFor = (start: string) => `strategy:${start}`;
+const inputsKeyFor = (start: string) => `strategy-inputs:${start}`;
 
 export async function latestLabStrategy() {
-  const files = (await fs.readdir(STRATEGY_DIR).catch(() => [])).filter((f) => /^strategy-.*\.json$/.test(f)).sort();
-  if (!files.length) return null;
-  return JSON.parse(await fs.readFile(path.join(STRATEGY_DIR, files[files.length - 1]), 'utf8'));
+  const keys = await kvKeys('strategy:');
+  if (!keys.length) return null;
+  return (await kvGet<any>(keys[keys.length - 1]))?.value ?? null;
 }
 
 // Production's timing (lib/scheduler.ts): checked once a day, a new 30-day strategy is made when none covers the
@@ -152,9 +152,8 @@ export async function latestLabStrategy() {
 // the same day production makes a new one (production: first scheduler tick of the UTC day; the lab: its daily run).
 export async function labStrategyDue(now = new Date()) {
   const soon = new Date(now.getTime() + 3 * 86400000).toISOString().slice(0, 10);
-  const files = (await fs.readdir(STRATEGY_DIR).catch(() => [])).filter((f) => /^strategy-.*\.json$/.test(f));
-  for (const f of files) {
-    const s = JSON.parse(await fs.readFile(path.join(STRATEGY_DIR, f), 'utf8').catch(() => 'null'));
+  for (const k of await kvKeys('strategy:')) {
+    const s = (await kvGet<any>(k))?.value;
     if (s?.window?.end && s.window.end >= soon) return { due: false, covering: s.period };
   }
   return { due: true, covering: null };
@@ -278,9 +277,8 @@ async function runLabStrategy(window, { onProgress, signal }: { onProgress?: (la
     missing: inputs.missing || [],
     sources,
   };
-  await fs.mkdir(STRATEGY_DIR, { recursive: true });
-  await fs.writeFile(fileFor(window.start), JSON.stringify(result));
-  await fs.writeFile(inputsFor(window.start), JSON.stringify(inputs));
+  await kvSet(keyFor(window.start), result);
+  await kvSet(inputsKeyFor(window.start), inputs);
   onProgress?.('Done', 100);
   return result;
 }

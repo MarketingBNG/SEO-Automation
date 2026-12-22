@@ -27,7 +27,7 @@ export async function getStats() {
       })
     )
   );
-  const u = usage() as Record<string, { usedToday: number; cap: number; pausedUntil: string | null }>;
+  const u = (await usage()) as Record<string, { usedToday: number; cap: number; pausedUntil: string | null }>;
   const rows = history().filter((r) => r.date === day);
   const kws = readKeywords();
   return {

@@ -1,7 +1,7 @@
 // Managed job queue on top of guard.ts. Jobs survive restarts (data/queue.json), run one at a time, and are never lost to a block:
 //  - a block or a paused engine DEFERS the job (it goes back to the queue with a later start time) instead of failing it
 //  - an ordinary error retries with backoff (2, 4, 8 min) and fails after 3 attempts
-//  - a job's engines come from engines() (Bing and DuckDuckGo; Google joins after its resume time)
+//  - a job's engines come from engines() (Google only, as production)
 // It never tries to get past a block: no CAPTCHA solving, no IP rotation. It waits, and reports.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -37,8 +37,8 @@ export function enqueue(type: JobType, payload: any, o: { priority?: number } = 
 }
 
 // When a whole job came back as blocked, wait until the earliest engine that is open again (or 30 min).
-function deferUntil(): number {
-  const paused = Object.values(usage()).map((u: any) => (u.pausedUntil ? Date.parse(u.pausedUntil) : 0)).filter((t) => t > Date.now());
+async function deferUntil(): Promise<number> {
+  const paused = Object.values(await usage()).map((u: any) => (u.pausedUntil ? Date.parse(u.pausedUntil) : 0)).filter((t) => t > Date.now());
   return paused.length ? Math.min(...paused) : Date.now() + 30 * 60000;
 }
 
@@ -46,18 +46,18 @@ const handlers: Record<JobType, (p: any) => Promise<unknown>> = {
   rank: async (p) => {
     const rows = await checkRank(p.keyword, p.site, { depth: p.depth ?? 30 });
     if (rows.every((r) => r.error)) {
-      if (rows.every((r) => isBlocked(r.error))) throw new Deferred(rows.map((r) => r.error).join('; '), deferUntil());
+      if (rows.every((r) => isBlocked(r.error))) throw new Deferred(rows.map((r) => r.error).join('; '), await deferUntil());
       throw new Error(rows.map((r) => r.error).join('; '));
     }
     return rows;
   },
   terms: async (p) => {
     try { return await getTermsForKeyword(p.keyword); }
-    catch (e: any) { if (isBlocked(e.message)) throw new Deferred(e.message, deferUntil()); throw e; }
+    catch (e: any) { if (isBlocked(e.message)) throw new Deferred(e.message, await deferUntil()); throw e; }
   },
   sites: async (p) => {
     const r = await findOpenSites(p.niche, { perEngine: p.perEngine ?? 100 });
-    if (!r.sites.length && r.searched.every((s) => !s.results) && r.engineErrors.every(isBlocked)) throw new Deferred(r.engineErrors.join('; '), deferUntil());
+    if (!r.sites.length && r.searched.every((s) => !s.results) && r.engineErrors.every(isBlocked)) throw new Deferred(r.engineErrors.join('; '), await deferUntil());
     return r;
   },
 };

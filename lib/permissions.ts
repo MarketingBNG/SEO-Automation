@@ -194,9 +194,7 @@ export function actionFor(method: string, path: string): Action | null {
   // authenticate with the SEB session cookie and are allowed through the proxy separately.
   if (/^\/api\/seb\//.test(p)) return null;
   if (/^\/api\/seranking\/topup/.test(p)) return 'settings.change';
-  // SEO Lab: checking a written blog is content work; building the lab strategy (a paid Claude call) and the
-  // Update strategy check are the admin's (settings.change: admin and tester).
-  if (/^\/api\/seolab\/check$/.test(p)) return 'content.work';
+  // SEO Lab: building the lab strategy (a paid Claude call) is the admin's (settings.change: admin and tester).
   if (/^\/api\/seolab\//.test(p)) return 'settings.change';
   // Post my blog: saving to Drafts is content work; posting live also needs blog.publish_now (checked
   // in lib/myBlog.ts, which knows whether the person asked to post or to save).

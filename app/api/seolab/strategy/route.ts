@@ -1,7 +1,7 @@
 // SEO Lab: the monthly strategy, built like production's (lib/seolab/strategy/prompt.ts): the same data and the same
 // Claude call, with the SERPHouse and Surfer clones in place of SERPHouse and Surfer. POST starts a build in the
 // background (data step plus Claude's research: a long run, like production's) and returns at once; POST { stop: true }
-// stops it; GET answers the build's progress and the latest saved plan. The plan is kept in data/seolab/strategy/,
+// stops it; GET answers the build's progress and the latest saved plan. The plan is kept in Postgres (seolab_store),
 // never in production's strategy tables. The Claude call costs API credits like production's strategy (feature
 // 'seolab-strategy' on the AI credits page); in Testing mode it waits in the queue for Claude Code instead.
 import { NextResponse } from 'next/server';

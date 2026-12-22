@@ -1,5 +1,5 @@
 // Module 4: crawler for sites that look open to blog posting ("write for us", guest post, submit a post ...).
-// For one keyword it pulls up to 100 results per engine (Bing and DuckDuckGo; Google is off, see client.ts), merges them by URL, and scores
+// For one keyword it pulls up to 100 results per engine (engines() from client.ts: Google only), merges them by URL, and scores
 // each URL from its title, address and snippet. This finds candidates only; a person still checks the page.
 import { search, engines, type Engine, type SerpResponse } from './client';
 

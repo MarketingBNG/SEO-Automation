@@ -66,6 +66,8 @@ async function fetchWebshareProxies(): Promise<{ all: string[]; byCountry: Recor
     return { all: [], byCountry: {} };
   }
 
+  if (await isResidentialPlan()) return { all: [], byCountry: {} };
+
   const now = Date.now();
   if (now < cache.backoffUntil) {
     return { all: cache.urls, byCountry: cache.byCountry };
@@ -118,6 +120,7 @@ function nextFromList(list: string[]): string | null {
 }
 
 export async function resolveProxyUrl(region?: string, engine?: EngineName): Promise<string> {
+  if (await isResidentialPlan()) return (await residentialPool(region))[0] || "";
   const cc = (region || "").trim().toUpperCase();
   const allowFallbackAny = process.env.WEBSHARE_FALLBACK_ANY !== "0";
 
@@ -165,6 +168,7 @@ export async function resolveProxyUrl(region?: string, engine?: EngineName): Pro
 // point moves round-robin on every call, so consecutive searches leave from different addresses.
 // Only addresses the Webshare API returned are listed; .env addresses are never used here.
 export async function resolveProxyPool(region?: string): Promise<string[]> {
+  if (await isResidentialPlan()) return residentialPool(region);
   const cc = (region || "").trim().toUpperCase();
   const ws = await fetchWebshareProxies();
   const all = (ws.all ?? []).filter(isValidProxyUrl);
@@ -181,9 +185,13 @@ export async function resolveProxyPool(region?: string): Promise<string[]> {
 }
 
 // The guard lane for one proxy: host:port only, so credentials never reach the state file or the UI.
+// Residential: one lane per country at the gateway ("res:p.webshare.io:80:in"), so all searches through it
+// keep one gap between them and a block rests that country's searches, instead of trying IP after IP.
 export function proxyLane(proxyUrl: string): string {
   try {
     const p = new URL(proxyUrl);
+    const m = /-([a-z]{2})-\d+$/i.exec(decodeURIComponent(p.username || ""));
+    if (m && /[a-z]/i.test(p.hostname)) return `res:${p.hostname}:${p.port || 80}:${m[1].toLowerCase()}`;
     return `${p.hostname}:${p.port}`;
   } catch {
     return "invalid-proxy";
@@ -201,8 +209,16 @@ export function buildOpenSerpHeaders(proxyUrl: string): Record<string, string> {
 // WEBSHARE_API_TOKEN. Anything else (an address typed into .env, an office address) is refused.
 export async function isWebshareProxy(proxyUrl: string): Promise<boolean> {
   if (!proxyUrl || !isValidProxyUrl(proxyUrl)) return false;
-  const hostPort = (u: string) => { try { const p = new URL(u); return `${p.hostname}:${p.port}`; } catch { return ""; } };
+  // URL drops a default port (":80" on http), so it is put back: p.webshare.io:80 must compare as written.
+  const hostPort = (u: string) => { try { const p = new URL(u); return `${p.hostname}:${p.port || (p.protocol === "https:" ? 443 : 80)}`; } catch { return ""; } };
   const want = hostPort(proxyUrl);
+  if (await isResidentialPlan()) {
+    // Residential: the gateway and the plan's own username, both as the Webshare API gave them.
+    const a = await residentialAccess();
+    let user = "";
+    try { user = decodeURIComponent(new URL(proxyUrl).username); } catch {}
+    return !!a && want === `${a.host}:${a.port}` && user.startsWith(`${a.user}-`);
+  }
   const ws = await fetchWebshareProxies();
   return !!want && (ws.all ?? []).some((u) => hostPort(u) === want);
 }
@@ -225,6 +241,14 @@ export type WebshareBudget = {
 
 let budgetCache: { at: number; value: WebshareBudget } | null = null;
 const MB = 1_000_000;
+
+// One-day extra for a run that cannot wait for tomorrow: WEBSHARE_EXTRA_TODAY_MB="YYYY-MM-DD:MB" (UTC date, at
+// most 200 MB) adds MB to that day's share only, and does nothing on any other day, so it ends by itself.
+// The month cap and its reserve still hold, and what it takes comes out of the days left (each gets a little less).
+function extraToday(dayStart: number): number {
+  const m = /^(\d{4}-\d{2}-\d{2}):(\d+(?:\.\d+)?)$/.exec((process.env.WEBSHARE_EXTRA_TODAY_MB || '').trim());
+  return m && m[1] === new Date(dayStart).toISOString().slice(0, 10) ? Math.min(200, Number(m[2])) * MB : 0;
+}
 
 async function wsGet(path: string, token: string): Promise<any> {
   const res = await fetch(`https://proxy.webshare.io/api/v2/${path}`, { headers: { Authorization: `Token ${token}` }, signal: AbortSignal.timeout(15000) });
@@ -255,7 +279,7 @@ export async function webshareBudget(): Promise<WebshareBudget> {
     const usedTodayBytes = Math.min(usedBytes, Number(today.bandwidth_total || 0));
     const daysLeft = Math.max(1, Math.ceil((end - dayStart) / 86_400_000));
     const leftAtDayStart = limitBytes - reserve - (usedBytes - usedTodayBytes);
-    const todayAllowanceBytes = Math.max(0, leftAtDayStart / daysLeft);
+    const todayAllowanceBytes = Math.max(0, Math.min(leftAtDayStart, leftAtDayStart / daysLeft + extraToday(dayStart)));
     const mb = (b: number) => `${(b / MB).toFixed(1)} MB`;
     let reason: string | undefined;
     if (usedBytes >= limitBytes - reserve) reason = `Webshare monthly data cap of ${mb(limitBytes - reserve)} reached (${mb(usedBytes)} used of ${limitGb} GB, ${mb(reserve)} kept in reserve); resumes on ${sub.end_date.slice(0, 10)}`;
@@ -267,4 +291,87 @@ export async function webshareBudget(): Promise<WebshareBudget> {
     if (budgetCache && now - budgetCache.at < 30 * 60_000) return budgetCache.value;
     return fail(`Webshare data usage could not be read (${e?.message || e}); searches stay stopped so the monthly cap is never risked`);
   }
+}
+// ---- Rotating Residential plan (Webshare "backbone" connection) ----
+// A residential plan has no fixed address list: every request goes to one gateway (p.webshare.io:80) and the
+// username picks the exit, "<user>-<country>-<session>" (apidocs.webshare.io/proxy-connection): a 2-letter
+// country, then a numeric session id that keeps the same home IP for as long as it is used (sticky). Each
+// search gets a NEW session id, so each search leaves from a different home IP in the chosen country, while
+// the page's own requests (one search loads many) all leave from the same one, as a real visitor's would.
+// The country follows the search's region: India searches from Indian IPs, US searches from US IPs
+// (WEBSHARE_COUNTRIES, default "IN:in,US:us"; WEBSHARE_DEFAULT_COUNTRY for any other region, default "in").
+// The plan is detected from Webshare (plan proxy_subtype "residential"); WEBSHARE_POOL=residential|datacenter
+// forces it. The free / datacenter plan keeps working exactly as before (its own address list).
+type ResidentialAccess = { host: string; port: number; user: string; pass: string };
+let kindCache: { at: number; residential: boolean } | null = null;
+let resCache: { at: number; value: ResidentialAccess | null } | null = null;
+
+async function isResidentialPlan(): Promise<boolean> {
+  const forced = (process.env.WEBSHARE_POOL || "auto").trim().toLowerCase();
+  if (forced === "residential") return true;
+  if (forced === "datacenter") return false;
+  const token = process.env.WEBSHARE_API_TOKEN?.trim();
+  if (!token) return false;
+  if (kindCache && Date.now() - kindCache.at < 30 * 60_000) return kindCache.residential;
+  try {
+    const sub = await wsGet("subscription/", token);
+    const plans = await wsGet("subscription/plan/", token);
+    const plan = (plans.results || []).find((p: any) => p.id === sub.plan) || (plans.results || [])[0] || {};
+    const residential = [plan.proxy_subtype, plan.pool_filter, plan.proxy_type].some((v) => String(v || "").toLowerCase() === "residential");
+    kindCache = { at: Date.now(), residential };
+    return residential;
+  } catch {
+    return kindCache?.residential ?? false;
+  }
+}
+
+// The gateway and the plan's proxy username/password, from the Webshare API (proxy config, else the first
+// entry of the backbone list). Never from .env, so an address typed there can never be used.
+async function residentialAccess(): Promise<ResidentialAccess | null> {
+  const token = process.env.WEBSHARE_API_TOKEN?.trim();
+  if (!token) return null;
+  if (resCache && Date.now() - resCache.at < 10 * 60_000) return resCache.value;
+  try {
+    const cfg = await wsGet("proxy/config/", token).catch(() => ({} as any));
+    const list = await wsGet("proxy/list/?mode=backbone&page_size=1", token).catch(() => ({} as any));
+    const entry = (list.results || [])[0] || {};
+    // A list username can already carry a suffix ("<user>-1", "<user>-rotate"); the plan's own is the part before it.
+    const user = String(cfg.username || String(entry.username || "").replace(/-(rotate|\d+)$/i, "")).trim();
+    const pass = String(cfg.password || entry.password || "").trim();
+    const addr = String(entry.proxy_address || "").trim();
+    const host = addr && /[a-z]/i.test(addr) ? addr : "p.webshare.io"; // the documented gateway when the list gives none
+    const port = Number(entry.port || 80);
+    const value = user && pass ? { host, port, user, pass } : null;
+    resCache = { at: Date.now(), value };
+    return value;
+  } catch {
+    return resCache?.value ?? null;
+  }
+}
+
+function residentialCountry(region?: string): string {
+  const cc = (region || "").trim().toUpperCase();
+  const map: Record<string, string> = {};
+  for (const pair of (process.env.WEBSHARE_COUNTRIES || "IN:in,US:us").split(",")) {
+    const [r, c] = pair.split(":").map((s) => s.trim());
+    if (r && /^[a-z]{2}$/i.test(c || "")) map[r.toUpperCase()] = c.toLowerCase();
+  }
+  const fallback = (process.env.WEBSHARE_DEFAULT_COUNTRY || "in").trim().toLowerCase();
+  return map[cc] || (/^[a-z]{2}$/.test(fallback) ? fallback : "in");
+}
+
+let sessionSeq = Math.floor(Math.random() * 1_000_000);
+function residentialUrl(a: ResidentialAccess, country: string): string {
+  sessionSeq = (sessionSeq + 1 + Math.floor(Math.random() * 97)) % 100_000_000;
+  const user = `${a.user}-${country}-${sessionSeq + 1}`;
+  return `http://${encodeURIComponent(user)}:${encodeURIComponent(a.pass)}@${a.host}:${a.port}`;
+}
+
+// Residential pool for one search: two sticky sessions (two different home IPs) in the region's country. The
+// second is only used when the first times out; a block rests the gateway lane, so the second is skipped then.
+async function residentialPool(region?: string): Promise<string[]> {
+  const a = await residentialAccess();
+  if (!a) return [];
+  const country = residentialCountry(region);
+  return [residentialUrl(a, country), residentialUrl(a, country)];
 }

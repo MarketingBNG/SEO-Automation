@@ -2,7 +2,7 @@
 
 // SEO Lab: the monthly strategy, built like production's (lib/seolab/strategy/prompt.ts): the same data (SE Ranking,
 // Search Console, GA4 real; Google results and terms from the SERPHouse and Surfer clones) and the same Claude call,
-// which turns it into the plan, checked with production's checks. The plan is kept in data/seolab/strategy/, never in
+// which turns it into the plan, checked with production's checks. The plan is kept in Postgres (seolab_store), never in
 // production's strategy tables. The lab's blog prompts can then use this plan's keywords instead of the approved one's.
 import { useEffect, useRef, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -275,119 +275,7 @@ export function LabStrategyCard({ source, onSource }: { source: 'approved' | 'la
           </div>
         )}
 
-        {isAdmin && <LabRefreshCheck />}
       </CardContent>
     </Card>
-  );
-}
-
-// ---------- Admin only: production's "Update strategy", as a check (lib/seolab/strategy/refresh.ts) ----------
-type Refresh = {
-  checkedAt: string;
-  strategy: { id: number; period: string; version: number } | null;
-  changes: string[];
-  notes: string[];
-  competitors: { domains: string[]; source: string; fromGoogle?: { domain: string; top5Appearances: number }[] };
-  newBacklinkSites: string[];
-  google: { saved: number; live: number; missing: number; errors: string[] };
-};
-
-function LabRefreshCheck() {
-  const [job, setJob] = useState<Job | null>(null);
-  const [r, setR] = useState<Refresh | null>(null);
-  const [note, setNote] = useState('');
-  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const load = async () => {
-    try {
-      const j = await call('/api/seolab/strategy/refresh');
-      setJob(j.job);
-      setR(j.latest);
-      return j.job as Job;
-    } catch (e: any) {
-      setNote(String(e?.message || e));
-      return null;
-    }
-  };
-  const poll = () => {
-    if (timer.current) return;
-    timer.current = setInterval(async () => {
-      const j = await load();
-      if (j && !j.running && timer.current) {
-        clearInterval(timer.current);
-        timer.current = null;
-        if (j.error) setNote(`Check failed: ${j.error}`);
-      }
-    }, 3000);
-  };
-  useEffect(() => {
-    call('/api/seolab/strategy/refresh')
-      .then((j) => {
-        setJob(j.job);
-        setR(j.latest);
-        if (j.job?.running) poll();
-      })
-      .catch((e) => setNote(String(e?.message || e)));
-    return () => { if (timer.current) clearInterval(timer.current); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  const start = async () => {
-    setNote('');
-    try {
-      const j = await call('/api/seolab/strategy/refresh', { method: 'POST' });
-      setJob(j.job);
-      poll();
-    } catch (e: any) {
-      setNote(String(e?.message || e));
-    }
-  };
-
-  const running = !!job?.running;
-  return (
-    <div className="space-y-2 border-t pt-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <p className="font-medium">Update strategy check</p>
-          <p className="text-xs text-muted-foreground">
-            What production&apos;s Update strategy would change in the approved strategy: new competitors and backlink sites,
-            automation, safeguards and a newer crawl. Nothing is changed and no AI is used.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {running && <StatusTag tone="yellow" pulse>{job?.stage || 'Checking'}</StatusTag>}
-          <Button size="sm" variant="outline" disabled={running} onClick={start}>{running ? 'Checking…' : r ? 'Check again' : 'Run check'}</Button>
-        </div>
-      </div>
-      {note && <p className="text-xs text-red-700 [overflow-wrap:anywhere] dark:text-red-400">{note}</p>}
-      {r && (
-        <div className="space-y-2 text-xs">
-          <p className="text-muted-foreground">
-            {r.strategy ? `Strategy #${r.strategy.id} (${r.strategy.period}, version ${r.strategy.version})` : 'No approved strategy'} · checked {when(r.checkedAt)}
-            {r.google.saved + r.google.live + r.google.missing > 0 && ` · Google: ${r.google.saved} saved, ${r.google.live} searched, ${r.google.missing} missing`}
-          </p>
-          {r.changes.length > 0 ? (
-            <ul className="list-disc space-y-1 pl-5">
-              {r.changes.map((c) => <li key={c} className="[overflow-wrap:anywhere]">{c}</li>)}
-            </ul>
-          ) : (
-            <StatusTag tone="green">Nothing to update</StatusTag>
-          )}
-          {r.newBacklinkSites.length > 0 && (
-            <details>
-              <summary className="cursor-pointer">New backlink sites ({r.newBacklinkSites.length})</summary>
-              <p className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">{r.newBacklinkSites.join(', ')}</p>
-            </details>
-          )}
-          {r.competitors.domains.length > 0 && (
-            <p className="text-muted-foreground [overflow-wrap:anywhere]">Competitors ({r.competitors.source}): {r.competitors.domains.join(', ')}</p>
-          )}
-          {r.notes.length > 0 && (
-            <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
-              {r.notes.map((n) => <li key={n} className="[overflow-wrap:anywhere]">{n}</li>)}
-            </ul>
-          )}
-        </div>
-      )}
-    </div>
   );
 }

@@ -24,7 +24,7 @@ async function call(fn: (req: NextRequest) => Promise<Response>, url: string): P
   log('SEO Lab daily run: start');
   // Lab monthly strategy, on production's timing: a new one when none covers the coming 3 days (lib/scheduler.ts).
   // Run first, so on that one day a month its Google checks get the day's data share. Like production, the data then
-  // goes to Claude (API credits, feature 'seolab-strategy') and the plan is saved in data/seolab/strategy/.
+  // goes to Claude (API credits, feature 'seolab-strategy') and the plan is saved in Postgres (seolab_store).
   try {
     const d = await labStrategyDue();
     if (!d.due) log(`lab strategy: covered (${d.covering}), nothing to build`);

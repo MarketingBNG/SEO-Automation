@@ -12,9 +12,9 @@ export async function GET(req: NextRequest) {
   if (!keyword) return NextResponse.json({ error: 'keyword is required' }, { status: 400 });
   try {
     const result = await getTermsForKeyword(keyword, { region: 'IN' });
-    return NextResponse.json({ ...result, usage: usage() });
+    return NextResponse.json({ ...result, usage: await usage().catch(() => null) });
   } catch (err: any) {
-    return NextResponse.json({ error: err.message, usage: usage() }, { status: 500 });
+    return NextResponse.json({ error: err.message, usage: await usage().catch(() => null) }, { status: 500 });
   }
 }
 export { methodNotAllowed as POST, methodNotAllowed as PUT, methodNotAllowed as PATCH, methodNotAllowed as DELETE };

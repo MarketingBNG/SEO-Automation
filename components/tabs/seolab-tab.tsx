@@ -16,7 +16,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { LabStrategyCard } from './seolab-strategy';
 import { useRole } from '@/hooks/use-role';
 import { StatusTag, type Tone } from '@/components/shared/status-dot';
-import { BlogCheck } from './seolab-check';
 
 type RankRow = { keyword: string; engine: string; position: number | null; url: string | null; checked: number; error?: string };
 type SerpDetail = {
@@ -728,19 +727,12 @@ export default function SeoLabTab() {
                             Keyword &amp; SERP
                           </Button>
                         )}
-                        {text && (
-                          <Button size="sm" variant={v === 'check' ? 'default' : 'secondary'} onClick={() => setView((s) => ({ ...s, [p.keyword]: v === 'check' ? '' : 'check' }))}>
-                            Check written blog
-                          </Button>
-                        )}
                         {text && !busy && (
                           <Button size="sm" variant="ghost" onClick={() => void fetchLabPrompt(p.keyword)}>
                             Rebuild
                           </Button>
                         )}
                       </div>
-
-                      {text && v === 'check' && <BlogCheck keyword={p.keyword} keywordPlan={lp?.keywordPlan} />}
 
                       {isAdmin && v === 'coverage' && !text && (
                         <div className="space-y-1.5 rounded-lg border p-3 text-xs">
@@ -764,9 +756,8 @@ export default function SeoLabTab() {
             <summary className="cursor-pointer font-medium text-foreground">How it works</summary>
             {!isAdmin ? (
               <p className="mt-1">
-                Press Build prompt on a keyword (it takes a few minutes), then Copy and paste the prompt into Claude.ai. When the blog is
-                written, paste it into Check written blog on the same keyword. A keyword marked data incomplete has a Retry button: it
-                fetches the missing Google data again for that keyword.
+                Press Build prompt on a keyword (it takes a few minutes), then Copy the prompt. A keyword marked data incomplete has a
+                Retry button: it fetches the missing Google data again for that keyword.
               </p>
             ) : (
             <p className="mt-1">

@@ -166,8 +166,7 @@ export async function buildLabWriterPrompt(keyword, notes = '', { from = 'approv
     prompt,
     finalPrompt,
     sections: pillarSections(brief, chosen, keyword, length, cta, known),
-    // The keyword plan the writer was given, as production saves it with the draft (drafts.keyword_plan): the
-    // lab's blog check runs production's Keywords panel (analyzeKeywords) against it.
+    // The keyword plan the writer was given, as production saves it with the draft (drafts.keyword_plan).
     keywordPlan,
     suppliers: brief.suppliers,
     notes: brief.notes,

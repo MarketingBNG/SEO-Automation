@@ -197,19 +197,19 @@ const termsCacheKey = (keyword: string, region: string, n: number) => ({ terms: 
 // True when the keyword's terms are still kept (fetched within the last 30 days): asking costs nothing.
 // Terms built from another engine's results (Google refused that day) are kept 1 day, not 30: the next day's
 // Google page 1 (what the rank check reads) replaces them.
-function keptTerms<T extends { basedOn?: string }>(key: unknown): T | null {
-  const v = cacheGet<T>(key, termsCacheHours());
-  if (v && v.basedOn && v.basedOn !== 'google' && !cacheGet<T>(key, 24)) return null;
+async function keptTerms<T extends { basedOn?: string }>(key: unknown): Promise<T | null> {
+  const v = await cacheGet<T>(key, termsCacheHours());
+  if (v && v.basedOn && v.basedOn !== 'google' && !(await cacheGet<T>(key, 24))) return null;
   return v;
 }
-export function hasKeptTerms(keyword: string, region = 'IN'): boolean {
-  return keptTerms(termsCacheKey(keyword, region, 5)) !== null;
+export async function hasKeptTerms(keyword: string, region = 'IN'): Promise<boolean> {
+  return (await keptTerms(termsCacheKey(keyword, region, 5))) !== null;
 }
 
 export async function getTermsForKeyword(keyword: string, o: { pages?: number; region?: string } = {}) {
   const n = Math.min(5, o.pages ?? 5);
   const termsKey = termsCacheKey(keyword, o.region ?? 'IN', n);
-  const kept = keptTerms<{ editorId: null; source: string; basedOn?: string; pages: string[]; terms: ReturnType<typeof buildTerms> }>(termsKey);
+  const kept = await keptTerms<{ editorId: null; source: string; basedOn?: string; pages: string[]; terms: ReturnType<typeof buildTerms> }>(termsKey);
   if (kept) return kept;
   // Keep only pages that really are about the keyword: not search engines or media sites, and the text must contain most of the keyword's words.
   const kw = tokens(keyword).filter((w) => !STOP.has(w) && w.length > 1);
@@ -251,12 +251,12 @@ export async function getTermsForKeyword(keyword: string, o: { pages?: number; r
       await take(snap.serp.organic.map((x: any) => ({ rank: x.position, engine: 'google', title: x.title || '', url: x.url, domain: x.domain || hostOf(x.url), snippet: x.snippet || '' }) as SerpResult), 'google');
     }
   }
-  const firstOrder: Engine[] = googleAllowed() ? ['google', 'bing'] : ['bing'];
-  for (const attempt of (got.size >= 3 ? [] : [{ order: firstOrder }, { fresh: true, order: firstOrder }, { fresh: true, order: [...firstOrder].reverse() }]) as { fresh?: boolean; order?: Engine[] }[]) {
+  // Google only, as production (Surfer reads Google's top pages): no other engine is searched.
+  const firstOrder: Engine[] = googleAllowed() ? ['google'] : [];
+  for (const attempt of (got.size >= 3 || !firstOrder.length ? [] : [{ order: firstOrder }, { fresh: true, order: firstOrder }]) as { fresh?: boolean; order?: Engine[] }[]) {
     const r = await searchFirst(keyword, { limit: 10, region: o.region ?? 'IN', fresh: attempt.fresh }, attempt.order);
     if (r.error) { lastError = r.error; continue; }
-    // Bing through a proxy sometimes answers with results for another query (seen: thesaurus pages for "hate").
-    // Such a page is flagged unrelated by the client; its pages would only be read and thrown away.
+    // A page for another query is flagged unrelated by the client; its pages would only be read and thrown away.
     if (r.unrelated) { lastError = `${r.engine} answered with results for a different query`; continue; }
     await take(r.results, r.engine);
     if (got.size >= 3) break;
@@ -265,6 +265,6 @@ export async function getTermsForKeyword(keyword: string, o: { pages?: number; r
   if (withText.length < 3) throw new Error(lastError || `Only ${withText.length} ranking page(s) could be read for "${keyword}"; need at least 3`);
   const basedOn = usedEngines.size === 1 && usedEngines.has('google') ? 'google' : [...usedEngines].join('+');
   const result = { editorId: null, source: 'openserp', basedOn, pages: withText.map((x) => x.url), terms: buildTerms(withText.map((x) => x.extracted!.content!)) };
-  cachePut(termsKey, result);
+  await cachePut(termsKey, result);
   return result;
 }
