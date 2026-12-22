@@ -103,13 +103,23 @@ async function labFetch(url: string, init?: RequestInit): Promise<{ ok: boolean;
 // "Failed to fetch" means the browser lost the connection (server reload, network blip), not that the
 // search failed. Such a call is sent again once after 5 s; the server serves it from its cache if the
 // first attempt had finished, so nothing is paid twice.
+// A long Google check answers { pending: true } (HTTP 202) while it carries on, and Cloudflare may still cut a slow
+// answer (HTTP 524/504/502): the same request is sent again every 10 s, which waits on the same check on the server
+// (never a second search), for up to 30 minutes.
 async function labFetchRetry(url: string, init?: RequestInit): Promise<{ ok: boolean; status: number; body: any }> {
-  try {
-    return await labFetch(url, init);
-  } catch (e: any) {
-    if (!(e instanceof TypeError) && !/failed to fetch|networkerror|load failed/i.test(String(e?.message || e))) throw e;
-    await new Promise((r) => setTimeout(r, 5000));
-    return labFetch(url, init);
+  const until = Date.now() + 30 * 60_000;
+  let lost = 0;
+  for (;;) {
+    try {
+      const r = await labFetch(url, init);
+      if (!(r.status === 202 && r.body?.pending) || Date.now() > until) return r;
+    } catch (e: any) {
+      const msg = String(e?.message || e);
+      const gateway = /^HTTP (524|504|502)\b/.test(msg);
+      const dropped = e instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(msg);
+      if (!(gateway || (dropped && lost++ < 1)) || Date.now() > until) throw e;
+    }
+    await new Promise((r) => setTimeout(r, 10_000));
   }
 }
 

@@ -45,7 +45,7 @@ async function call(fn: (req: NextRequest) => Promise<Response>, url: string): P
 
   let stopped = false;
   for (const kw of keywords) {
-    const r = await call(rankGET, `/api/seolab/rank?keyword=${encodeURIComponent(kw)}`);
+    const r = await call(rankGET, `/api/seolab/rank?keyword=${encodeURIComponent(kw)}&wait=1`);
     const row = r.body.row;
     const err: string | undefined = r.body.error || row?.error;
     const when = r.body.fetchedAt ? new Date(r.body.fetchedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '';
@@ -55,7 +55,7 @@ async function call(fn: (req: NextRequest) => Promise<Response>, url: string): P
   }
   if (!stopped) {
     for (const kw of termsKeywords) {
-      const t = await call(termsGET, `/api/seolab/terms?keyword=${encodeURIComponent(kw)}`);
+      const t = await call(termsGET, `/api/seolab/terms?keyword=${encodeURIComponent(kw)}&wait=1`);
       log('terms', JSON.stringify(kw), t.body.error ? `ERROR ${t.body.error}` : `${t.body.terms?.length ?? 0} terms from ${t.body.pages?.length ?? 0} pages`);
       if (stopNow(t.body.error)) { log('stopping: today\'s data share / cap is used up'); break; }
     }

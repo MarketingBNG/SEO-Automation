@@ -12,6 +12,7 @@ import { usage } from '@/lib/openserp/guard';
 import { searchAll, type Feature } from '@/lib/openserp/client';
 import { publicHost } from '@/lib/siteConnector';
 import { getSerpSnapshot, saveSerpSnapshot } from '@/lib/seolab/serpStore';
+import { finishWithin, PENDING } from '@/lib/seolab/longRequest';
 import { methodNotAllowed } from '../../_lib/http';
 
 export const runtime = 'nodejs';
@@ -65,62 +66,71 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ row: existing.row, serp: existing.serp, usage: await usage().catch(() => null), cached: true, fetchedAt: existing.fetchedAt });
   }
 
-  try {
-    const engines = parsedEngines.length ? parsedEngines : (['google'] as const);
-    const rows = await checkRank(keyword, domain, {
-      depth: 30,
-      engines: [...engines],
-      region: 'IN',
-      retryMissing,
-    });
-    // Same query and depth as checkRank just used, so this is served from the cache (disk, or the client's
-    // 5-minute memory): no second search, it only unlocks the SERP features for the UI.
-    const serpRaw = await searchAll(keyword, { limit: rows[0]?.depth ?? 30, region: 'IN' }, [...engines]).catch(() => []);
-    const best = serpRaw.find((x) => x.engine === 'google' && !x.error) || serpRaw.find((x) => !x.error);
-    const row = rows[0] ?? null;
-    const detail = serpDetail(best);
-
-    // The live check failed but an earlier good result exists: keep it (not overwritten) and say why.
-    if ((!row || row.error) && existing && !existing.degraded) {
-      return NextResponse.json({
-        row: existing.row,
-        serp: existing.serp,
-        usage: await usage().catch(() => null),
-        cached: true,
-        degraded: true,
-        fetchedAt: existing.fetchedAt,
-        warning: row?.error || 'live check failed; showing the last good result',
-      });
-    }
-
-    if (row || detail) {
-      await saveSerpSnapshot({
-        keyword,
-        engine: 'google',
+  // The live check, as before. It can take minutes (a captcha, then a new home IP), longer than Cloudflare's 100 s,
+  // so the page gets { pending: true } after 80 s and asks again; the same check carries on (lib/seolab/longRequest.ts).
+  // The daily run (scripts/seolab-daily.ts) passes wait=1 and gets the result when it is done.
+  const out = (body: any, init?: { status?: number }) => ({ body, status: init?.status ?? 200 });
+  const run = async (): Promise<{ body: any; status: number }> => {
+    try {
+      const engines = parsedEngines.length ? parsedEngines : (['google'] as const);
+      const rows = await checkRank(keyword, domain, {
+        depth: 30,
+        engines: [...engines],
         region: 'IN',
-        row,
-        serp: detail,
-        degraded: !detail || !row || !!row.error,
-        sourceEngine: best?.engine || engines[0],
-        fetchedAt: new Date().toISOString(),
-      }).catch(() => {});
-    }
-
-    return NextResponse.json({ row, serp: detail, usage: await usage().catch(() => null) });
-  } catch (err: any) {
-    // Live fetch failed: serve the last snapshot, clearly marked, instead of an error-only reply.
-    if (existing) {
-      return NextResponse.json({
-        row: existing.row,
-        serp: existing.serp,
-        usage: await usage().catch(() => null),
-        cached: true,
-        degraded: true,
-        fetchedAt: existing.fetchedAt,
-        warning: err?.message || 'live fetch failed; served the last stored snapshot',
+        retryMissing,
       });
+      // Same query and depth as checkRank just used, so this is served from the cache (disk, or the client's
+      // 5-minute memory): no second search, it only unlocks the SERP features for the UI.
+      const serpRaw = await searchAll(keyword, { limit: rows[0]?.depth ?? 30, region: 'IN' }, [...engines]).catch(() => []);
+      const best = serpRaw.find((x) => x.engine === 'google' && !x.error) || serpRaw.find((x) => !x.error);
+      const row = rows[0] ?? null;
+      const detail = serpDetail(best);
+
+      // The live check failed but an earlier good result exists: keep it (not overwritten) and say why.
+      if ((!row || row.error) && existing && !existing.degraded) {
+        return out({
+          row: existing.row,
+          serp: existing.serp,
+          usage: await usage().catch(() => null),
+          cached: true,
+          degraded: true,
+          fetchedAt: existing.fetchedAt,
+          warning: row?.error || 'live check failed; showing the last good result',
+        });
+      }
+
+      if (row || detail) {
+        await saveSerpSnapshot({
+          keyword,
+          engine: 'google',
+          region: 'IN',
+          row,
+          serp: detail,
+          degraded: !detail || !row || !!row.error,
+          sourceEngine: best?.engine || engines[0],
+          fetchedAt: new Date().toISOString(),
+        }).catch(() => {});
+      }
+
+      return out({ row, serp: detail, usage: await usage().catch(() => null) });
+    } catch (err: any) {
+      // Live fetch failed: serve the last snapshot, clearly marked, instead of an error-only reply.
+      if (existing) {
+        return out({
+          row: existing.row,
+          serp: existing.serp,
+          usage: await usage().catch(() => null),
+          cached: true,
+          degraded: true,
+          fetchedAt: existing.fetchedAt,
+          warning: err?.message || 'live fetch failed; served the last stored snapshot',
+        });
+      }
+      return out({ error: err.message, usage: await usage().catch(() => null) }, { status: 500 });
     }
-    return NextResponse.json({ error: err.message, usage: await usage().catch(() => null) }, { status: 500 });
-  }
+  };
+  const r = req.nextUrl.searchParams.get('wait') === '1' ? { done: true as const, value: await run() } : await finishWithin(`rank:${req.nextUrl.searchParams.toString()}`, run);
+  if (!r.done) return NextResponse.json(PENDING, { status: 202 });
+  return NextResponse.json(r.value.body, { status: r.value.status });
 }
 export { methodNotAllowed as POST, methodNotAllowed as PUT, methodNotAllowed as PATCH, methodNotAllowed as DELETE };

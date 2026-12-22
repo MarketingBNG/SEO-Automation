@@ -226,7 +226,8 @@ export async function isWebshareProxy(proxyUrl: string): Promise<boolean> {
 // ---- Monthly data budget (Webshare plan bandwidth, e.g. 1 GB a month) ----
 // The numbers come from Webshare itself (subscription dates, plan bandwidth_limit, stats/aggregate), so
 // every tool that uses these proxies is counted, not only this app. What is left of the month, minus a
-// reserve (WEBSHARE_RESERVE_MB, default 100), is spread evenly over the days left in the billing cycle;
+// reserve (WEBSHARE_RESERVE_MB, default 100), is spread evenly over the days left in the billing cycle, at most
+// WEBSHARE_DAILY_CAP_MB (default 30) a day;
 // when today's share is used up, searches stop until the next UTC day. If Webshare cannot be read and
 // no reading from the last 30 minutes exists, searches stop (fail closed: the plan limit is never risked).
 export type WebshareBudget = {
@@ -279,7 +280,11 @@ export async function webshareBudget(): Promise<WebshareBudget> {
     const usedTodayBytes = Math.min(usedBytes, Number(today.bandwidth_total || 0));
     const daysLeft = Math.max(1, Math.ceil((end - dayStart) / 86_400_000));
     const leftAtDayStart = limitBytes - reserve - (usedBytes - usedTodayBytes);
-    const todayAllowanceBytes = Math.max(0, Math.min(leftAtDayStart, leftAtDayStart / daysLeft + extraToday(dayStart)));
+    // Hard daily cap (WEBSHARE_DAILY_CAP_MB, default 30): the even share never goes above it, so data left unused on
+    // quiet days is not spent in one burst later in the month. A one-day extra (WEBSHARE_EXTRA_TODAY_MB) still adds on top.
+    const capRaw = Number(process.env.WEBSHARE_DAILY_CAP_MB ?? 30);
+    const dailyCap = (Number.isFinite(capRaw) && capRaw >= 0 ? capRaw : 30) * MB;
+    const todayAllowanceBytes = Math.max(0, Math.min(leftAtDayStart, Math.min(dailyCap, leftAtDayStart / daysLeft) + extraToday(dayStart)));
     const mb = (b: number) => `${(b / MB).toFixed(1)} MB`;
     let reason: string | undefined;
     if (usedBytes >= limitBytes - reserve) reason = `Webshare monthly data cap of ${mb(limitBytes - reserve)} reached (${mb(usedBytes)} used of ${limitGb} GB, ${mb(reserve)} kept in reserve); resumes on ${sub.end_date.slice(0, 10)}`;
