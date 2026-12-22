@@ -65,6 +65,21 @@ type Status = 'idle' | 'running' | 'paused' | 'stopped' | 'done' | 'error';
 
 const capHit = (e?: string) => !!e && /cap of|paused/i.test(e);
 
+// Why a run stopped at a limit, in plain words. The Google counter can read 0 / 1500 while the stop came
+// from the Webshare daily data share or a pause after a block, so the one fixed "search budget is used up"
+// line misled. '' when the message is not one of these.
+const capText = (e?: string) => {
+  const s = String(e || '').replace(/^BUDGET_EXCEEDED:\s*/, '');
+  if (/Webshare daily data cap/i.test(s)) {
+    const m = s.match(/cap of ([\d.]+ MB) reached \(([\d.]+ MB) used today/);
+    return `Today's Webshare data share is used up${m ? ` (${m[2]} used of ${m[1]})` : ''}, so no Google search was made. Finished keywords are kept; the rest continue after 5:30 am IST (midnight UTC).`;
+  }
+  if (/Webshare monthly data cap/i.test(s)) return `This month's Webshare data is used up: ${s}`;
+  if (/paused after a block/i.test(s)) return `Google blocked the proxy, so searches are paused for a while (${s}). Finished keywords are kept; press Get keyword data again later.`;
+  if (/cap of/i.test(s)) return "Today's Google search cap is used up. Finished keywords are kept; the rest continue on the next run.";
+  return '';
+};
+
 // A failure the waiting cannot cure: something is missing or not set up, so it will read exactly
 // the same in 90 seconds. Recovery passes are for an engine that paused mid-run, not for these.
 const settingMissing = (e?: string) => !!e && /PROXY_REQUIRED|is not set|not set up|not configured|missing/i.test(e);
@@ -116,6 +131,7 @@ export default function SeoLabTab() {
   const [currentKw, setCurrentKw] = useState('');
   const [stamp, setStamp] = useState('');
   const [progress, setProgress] = useState('');
+  const [capWhy, setCapWhy] = useState(''); // the limit message that paused the last run
   const [guard, setGuard] = useState<GuardUsage | null>(null);
   // The keywords of the last run, one row each. Each row's prompt is the lab brief (built on the row's
   // Build prompt button): the one prompt this page makes.
@@ -282,6 +298,7 @@ export default function SeoLabTab() {
     const termsMap: Record<string, TermsRow> = { ...terms };
 
     setStatus('running');
+    setCapWhy('');
     setStamp(new Date().toLocaleTimeString());
     setRunning('rank');
     setProgress(kwSource === 'lab' ? 'Loading the lab strategy keywords…' : 'Loading the approved strategy priority keywords…');
@@ -321,7 +338,7 @@ export default function SeoLabTab() {
         const row: RankRow = j.row ?? { keyword: kw, engine: 'google', position: null, url: null, checked: 0, error: j.error || 'no row' };
         rankMap[kw] = row;
         setRanks((p) => ({ ...p, [kw]: row }));
-        if (capHit(row.error) || capHit(j.error)) return 'cap';
+        if (capHit(row.error) || capHit(j.error)) { setCapWhy(capHit(row.error) ? row.error! : j.error); return 'cap'; }
         return row.error ? 'err' : 'ok';
       } catch (e: any) {
         const row: RankRow = { keyword: kw, engine: 'google', position: null, url: null, checked: 0, error: String(e?.message || e) };
@@ -389,7 +406,7 @@ export default function SeoLabTab() {
           const row: TermsRow = { keyword: kw, terms: j.terms, pages: j.pages, error: labError(r) || undefined };
           termsMap[kw] = row;
           setTerms((p) => ({ ...p, [kw]: row }));
-          if (capHit(j.error)) { capped = true; setProgress(`Search budget used up during terms; moving on with what is fetched (${tDone}/${list.length} done).`); break; }
+          if (capHit(j.error)) { capped = true; setCapWhy(j.error); setProgress(`Search budget used up during terms; moving on with what is fetched (${tDone}/${list.length} done).`); break; }
         } catch (e: any) {
           const row: TermsRow = { keyword: kw, error: String(e?.message || e) };
           termsMap[kw] = row;
@@ -434,7 +451,7 @@ export default function SeoLabTab() {
         const row: RankRow = j.row ?? { keyword: kw, engine: 'google', position: null, url: null, checked: 0, error: j.error || labError(r) || 'no row' };
         setRanks((p) => ({ ...p, [kw]: row }));
         if (!row.error) setServerSerp((k) => (k.includes(kw) ? k : [...k, kw]));
-        if (row.error) msg = capHit(row.error) || capHit(j.error) ? 'Today\'s search limit is used up. Try again tomorrow.' : settingMissing(row.error) ? `Not set up: ${row.error}` : `Google results still missing: ${row.error}`;
+        if (row.error) msg = capHit(row.error) || capHit(j.error) ? capText(capHit(row.error) ? row.error : j.error) || 'Today\'s search limit is used up. Try again tomorrow.' : settingMissing(row.error) ? `Not set up: ${row.error}` : `Google results still missing: ${row.error}`;
       }
       const t0 = terms[kw];
       if (!msg && (!t0 || t0.error || !t0.terms?.length) && !serverKept.includes(kw)) {
@@ -443,7 +460,7 @@ export default function SeoLabTab() {
         if (j.usage) setGuard(j.usage);
         const err = labError(r) || undefined;
         setTerms((p) => ({ ...p, [kw]: { keyword: kw, terms: j.terms, pages: j.pages, error: err } }));
-        if (err) msg = capHit(err) || capHit(j.error) ? 'Today\'s search limit is used up. Try again tomorrow.' : `Terms still missing: ${err}`;
+        if (err) msg = capHit(err) || capHit(j.error) ? capText(capHit(err) ? err : j.error) || 'Today\'s search limit is used up. Try again tomorrow.' : `Terms still missing: ${err}`;
         else if (j.terms?.length) setServerKept((k) => (k.includes(kw) ? k : [...k, kw]));
       }
     } catch (e: any) {
@@ -470,7 +487,7 @@ export default function SeoLabTab() {
   const statusMeta: Record<Status, { label: string; tone: Tone }> = {
     idle: { label: 'Idle', tone: 'neutral' },
     running: { label: currentKw ? `Running: "${currentKw}"` : 'Running', tone: 'yellow' },
-    paused: { label: 'Paused at the daily cap', tone: 'yellow' },
+    paused: { label: /block/i.test(capWhy) ? 'Paused after a Google block' : /Webshare/i.test(capWhy) ? 'Paused at the Webshare data cap' : 'Paused at the daily cap', tone: 'yellow' },
     stopped: { label: 'Stopped', tone: 'neutral' },
     done: { label: 'Finished', tone: 'green' },
     error: { label: 'Failed', tone: 'red' },
@@ -560,7 +577,7 @@ export default function SeoLabTab() {
             </div>
           )}
           {isAdmin && (atCap || status === 'paused') && (
-            <p className="text-sm text-muted-foreground">Today&apos;s search budget is used up. Finished keywords are kept; the rest continue on the next run.</p>
+            <p className="text-sm text-muted-foreground">{capText(capWhy) || <>Today&apos;s search budget is used up. Finished keywords are kept; the rest continue on the next run.</>}</p>
           )}
 
           {/* Employees: the keyword list could not load (no approved strategy, or an error) */}
