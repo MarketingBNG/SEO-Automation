@@ -131,7 +131,7 @@ No findable source: still list it with "NONE - could not verify" as source name/
 <a LinkedIn post for the firm's page: a specific first line, 3-5 short lines with the key takeaway and one real number from the article, then "Read the full guide:" and the words LINK HERE. 120-200 words, at most 3 hashtags, no emojis, no em dashes>
 ===END===`;
 
-export async function buildLabCompactSystemPrompt({ from = 'approved' } = {}) {
+export async function buildLabCompactSystemPrompt({ from = 'lab' } = {}) {
   const maxWords = (await settings.get('max_words')) || 1600;
   const voice = String((await settings.get('voice_guidelines')) || '').trim();
   const activeSkill = await prisma.writing_skills.findFirst({ where: { status: 'active' }, orderBy: { id: 'desc' } });
@@ -142,7 +142,9 @@ export async function buildLabCompactSystemPrompt({ from = 'approved' } = {}) {
   if (from === 'lab') {
     const lab = await import('./strategy/prompt').then((m) => m.latestLabStrategy()).catch(() => null);
     if (lab?.plan) { period = `SEO Lab strategy, ${lab.period}`; plan = lab.plan; }
-  } else {
+  }
+  // No lab plan yet: the approved production strategy, as the keyword list falls back to.
+  if (!plan) {
     const s = await prisma.seo_strategies.findFirst({ where: { status: 'approved', plan_json: { not: null } }, orderBy: { id: 'desc' } });
     if (s?.plan_json) { period = s.period; plan = JSON.parse(s.plan_json); }
   }

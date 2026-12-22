@@ -14,10 +14,10 @@ export async function GET(req: Request) {
   const keyword = (url.searchParams.get('keyword') || '').trim();
   if (!keyword) return NextResponse.json({ error: 'keyword is required' }, { status: 400 });
   const notes = (url.searchParams.get('notes') || '').trim();
-  // ?from=lab: the writer instructions name the lab strategy's month (pillars, planned topics) instead of the approved one.
-  const from = url.searchParams.get('from') === 'lab' ? 'lab' : 'approved';
+  // The writer instructions name the lab strategy's month (pillars, planned topics); with no lab plan yet, the
+  // approved one (lib/seolab/writerSystem.ts), the same rule as the keyword list.
   try {
-    const out = await buildLabWriterPrompt(keyword, notes, { from });
+    const out = await buildLabWriterPrompt(keyword, notes);
     return NextResponse.json(out);
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });

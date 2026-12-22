@@ -167,16 +167,9 @@ export default function SeoLabTab() {
   const [query, setQuery] = useState('');
   const [incompleteFirst, setIncompleteFirst] = useState(false);
   const [copied, setCopied] = useState('');
-  // Where the blog prompts take their keywords from: the approved production strategy (default) or the
-  // lab's own monthly strategy (components/tabs/seolab-strategy.tsx). Remembered in this browser.
-  const [kwSource, setKwSourceState] = useState<'approved' | 'lab'>('approved');
-  useEffect(() => {
-    try { if (localStorage.getItem('seolab_kw_source') === 'lab') setKwSourceState('lab'); } catch {}
-  }, []);
-  const setKwSource = (v: 'approved' | 'lab') => {
-    setKwSourceState(v);
-    try { localStorage.setItem('seolab_kw_source', v); } catch {}
-  };
+  // Where the blog prompts take their keywords from, as the server says: the lab's own monthly strategy, or the
+  // approved production strategy until the lab has built one (app/api/seolab/keywords/route.ts).
+  const [kwSource, setKwSource] = useState('lab strategy');
   const stop = useRef(false);
 
   // Hydration: on mount, repaint instantly from localStorage, then overlay the DB snapshots
@@ -212,13 +205,15 @@ export default function SeoLabTab() {
   // their Build prompt buttons without pressing anything. Get keyword data (rank + terms) stays the admin's.
   useEffect(() => {
     let cancelled = false;
-    labFetch(kwSource === 'lab' ? '/api/seolab/keywords?from=lab' : '/api/seolab/keywords', { cache: 'no-store' })
+    try { localStorage.removeItem('seolab_kw_source'); } catch {}
+    labFetch('/api/seolab/keywords', { cache: 'no-store' })
       .then((r) => {
         if (cancelled) return;
         const failed = labError(r);
         if (failed) { setListError(failed); return; }
         const list: string[] = r.body.keywords || [];
         setListError('');
+        if (r.body.source) setKwSource(String(r.body.source));
         setKeywords(list);
         if (r.body.notes && typeof r.body.notes === 'object') setKwNotes(r.body.notes);
         setServerKept(Array.isArray(r.body.keptTerms) ? r.body.keptTerms : []);
@@ -227,7 +222,7 @@ export default function SeoLabTab() {
       })
       .catch((e) => { if (!cancelled) setListError(String(e?.message || e)); });
     return () => { cancelled = true; };
-  }, [kwSource]);
+  }, []);
 
   const LAB_PROMPTS_KEY = 'seolab_lab_prompts_v1';
   useEffect(() => {
@@ -271,7 +266,7 @@ export default function SeoLabTab() {
     toast(`Building the prompt for "${kw}" (can take a few minutes)…`);
     try {
       const n = kwNotes[kw];
-      const res = await labFetch(`/api/seolab/prompt?keyword=${encodeURIComponent(kw)}${n ? `&notes=${encodeURIComponent(n)}` : ''}${kwSource === 'lab' ? '&from=lab' : ''}`);
+      const res = await labFetch(`/api/seolab/prompt?keyword=${encodeURIComponent(kw)}${n ? `&notes=${encodeURIComponent(n)}` : ''}`);
       const json = res.body;
       const failed = labError(res);
       if (failed) throw new Error(failed);
@@ -310,13 +305,13 @@ export default function SeoLabTab() {
     setCapWhy('');
     setStamp(new Date().toLocaleTimeString());
     setRunning('rank');
-    setProgress(kwSource === 'lab' ? 'Loading the lab strategy keywords…' : 'Loading the approved strategy priority keywords…');
+    setProgress('Loading the strategy keywords…');
     let list = keywords;
     // Terms (the costly step) only for keywords whose blog is due soon; null = server did not say, so all.
     let termsList: string[] | null = null;
     let notesMap: Record<string, string> = {};
     try {
-      const r = await labFetch(kwSource === 'lab' ? '/api/seolab/keywords?from=lab' : '/api/seolab/keywords');
+      const r = await labFetch('/api/seolab/keywords');
       const j = r.body;
       const failed = labError(r);
       if (failed) { setProgress(`Keywords: ${failed}`); setRunning(''); setStatus('error'); setStamp(new Date().toLocaleTimeString()); return; }
@@ -324,9 +319,10 @@ export default function SeoLabTab() {
       termsList = Array.isArray(j.termsKeywords) ? j.termsKeywords : null;
       notesMap = j.notes && typeof j.notes === 'object' ? j.notes : {};
       setKwNotes(notesMap);
+      if (j.source) setKwSource(String(j.source));
       setKeywords(list);
       setPrompts([]);
-      setProgress(`${list.length} priority keyword(s) loaded from the ${kwSource === 'lab' ? 'lab strategy' : 'approved strategy'}.`);
+      setProgress(`${list.length} priority keyword(s) loaded from the ${j.source || 'lab strategy'}.`);
     } catch (e: any) {
       setProgress(`Keywords: ${String(e?.message || e)}`);
       setRunning('');
@@ -482,7 +478,7 @@ export default function SeoLabTab() {
   const g = guard?.google;
   const rankDone = Object.values(ranks).filter((r) => !r.error).length;
   const termsDone = Object.values(terms).filter((t) => !t.error && t.terms?.length).length;
-  const noStrategy = status === 'error' && /no approved/i.test(progress);
+  const noStrategy = status === 'error' && /no strategy yet/i.test(progress);
   const budgetPct = g ? Math.min(100, Math.round((g.usedToday / g.cap) * 100)) : 0;
   const atCap = !!g && g.usedToday >= g.cap;
 
@@ -514,7 +510,7 @@ export default function SeoLabTab() {
     // Two sections: the lab Monthly strategy and the Prompts. Same page frame as Home and Monthly Strategy.
     // data-sections-min: the section pills at the top show from 2 cards on this page (page-jump.tsx).
     <div className="space-y-4" data-sections-min="2">
-      <LabStrategyCard source={kwSource} onSource={setKwSource} />
+      <LabStrategyCard />
 
       <Card>
         <CardHeader>
@@ -523,7 +519,7 @@ export default function SeoLabTab() {
               <CardTitle>Prompts</CardTitle>
               <CardDescription>
                 {isAdmin
-                  ? <>One blog prompt per keyword of the {kwSource === 'lab' ? 'lab' : 'approved'} strategy. Get the keyword data, then press Build prompt on a keyword. No AI credits used.</>
+                  ? <>One blog prompt per keyword of the {kwSource}. Get the keyword data, then press Build prompt on a keyword. No AI credits used.</>
                   : <>One blog prompt per keyword of this month&apos;s strategy. Press Build prompt on a keyword, then Copy and paste it into Claude.ai.</>}
               </CardDescription>
             </div>
@@ -589,18 +585,18 @@ export default function SeoLabTab() {
             <p className="text-sm text-muted-foreground">{capText(capWhy) || <>Today&apos;s search budget is used up. Finished keywords are kept; the rest continue on the next run.</>}</p>
           )}
 
-          {/* Employees: the keyword list could not load (no approved strategy, or an error) */}
+          {/* Employees: the keyword list could not load (no strategy yet, or an error) */}
           {!isAdmin && listError && (
             <div className="rounded-lg border border-dashed p-4 text-center text-sm">
-              <p className="font-medium">{/no approved/i.test(listError) ? 'No approved Monthly Strategy yet' : 'The keywords could not be loaded'}</p>
-              <p className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">{/no approved/i.test(listError) ? 'Prompts appear here once this month\'s strategy is approved.' : listError}</p>
+              <p className="font-medium">{/no strategy yet/i.test(listError) ? 'No monthly strategy yet' : 'The keywords could not be loaded'}</p>
+              <p className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">{/no strategy yet/i.test(listError) ? 'Prompts appear here once this month\'s strategy is built.' : listError}</p>
             </div>
           )}
 
           {isAdmin && noStrategy && (
             <div className="rounded-lg border border-dashed p-4 text-center text-sm">
-              <p className="font-medium">No approved Monthly Strategy yet</p>
-              <p className="mt-1 text-muted-foreground">This page runs the strategy&apos;s priority keywords. Approve a Monthly Strategy first, then come back and retry.</p>
+              <p className="font-medium">No monthly strategy yet</p>
+              <p className="mt-1 text-muted-foreground">This page runs the lab strategy&apos;s priority keywords. Build the lab strategy above first, then come back and retry.</p>
               <Button size="sm" variant="outline" className="mt-2" onClick={runAll}>Retry</Button>
             </div>
           )}

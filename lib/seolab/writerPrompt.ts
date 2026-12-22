@@ -117,7 +117,7 @@ function pillarSections(brief, chosen, keyword, length, cta, known) {
   };
 }
 
-export async function buildLabWriterPrompt(keyword, notes = '', { from = 'approved' } = {}) {
+export async function buildLabWriterPrompt(keyword, notes = '', { from = 'lab' } = {}) {
   const brief = await gatherLabBrief(keyword, { includeSurfer: true });
 
   // Keyword plan first, exactly as production: decide the plan from the research, then write to it.

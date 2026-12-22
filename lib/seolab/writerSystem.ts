@@ -10,10 +10,11 @@ import prisma from '@/lib/prisma';
 import { goalBlock } from '@/lib/goal';
 import { getWriterPlaybook } from '@/lib/playbook';
 
-// from: 'approved' (default, as production) or 'lab': when the blog prompts take their keywords from the lab's own
-// monthly strategy, the strategy block (focus, pillars, planned topics) is that plan's, so the prompt and the
-// keyword come from the same month. The block's wording stays production's.
-export async function buildLabSystemPrompt({ from = 'approved' } = {}) {
+// from: 'lab' (default): the blog prompts take their keywords from the lab's own monthly strategy, so the strategy
+// block (focus, pillars, planned topics) is that plan's and the prompt and the keyword come from the same month.
+// With no lab plan yet it falls back to the approved production strategy, as the keyword list does
+// (app/api/seolab/keywords/route.ts). The block's wording stays production's.
+export async function buildLabSystemPrompt({ from = 'lab' } = {}) {
   const maxWords = await settings.get('max_words');
   const voiceGuidelines = await settings.get('voice_guidelines');
 
@@ -52,7 +53,8 @@ them only for the general question/pain point, never the individual case:\n` +
       activeStrategy = { period: `SEO Lab strategy, ${lab.period}` };
       activePlan = lab.plan;
     }
-  } else {
+  }
+  if (!activePlan) {
     activeStrategy = await prisma.seo_strategies.findFirst({ where: { status: 'approved', plan_json: { not: null } }, orderBy: { id: 'desc' } });
     activePlan = activeStrategy?.plan_json ? JSON.parse(activeStrategy.plan_json) : null;
   }

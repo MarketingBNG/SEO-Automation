@@ -90,7 +90,7 @@ export function sourceViews(s: Latest['sources']): SourceView[] {
 
 const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }) + ' IST' : '');
 
-export function LabStrategyCard({ source, onSource }: { source: 'approved' | 'lab'; onSource: (s: 'approved' | 'lab') => void }) {
+export function LabStrategyCard() {
   const [job, setJob] = useState<Job | null>(null);
   const [latest, setLatest] = useState<Latest | null>(null);
   const who = useRole();
@@ -267,11 +267,6 @@ export function LabStrategyCard({ source, onSource }: { source: 'approved' | 'la
                 </ul>
               </details>
             )}
-            {isAdmin && <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-medium">Blog prompts use keywords from:</span>
-              <Button size="sm" variant={source === 'approved' ? 'default' : 'outline'} onClick={() => onSource('approved')}>Approved strategy</Button>
-              <Button size="sm" variant={source === 'lab' ? 'default' : 'outline'} onClick={() => onSource('lab')}>Lab strategy</Button>
-            </div>}
           </div>
         )}
 

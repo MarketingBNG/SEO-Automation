@@ -10,21 +10,22 @@ import { methodNotAllowed } from '../../_lib/http';
 
 export const runtime = 'nodejs';
 
-export async function GET(req?: Request) {
+export async function GET() {
   try {
-    // ?from=lab: the SEO Lab's own monthly strategy (built in parallel by the Claude API, the production way;
-    // lib/seolab/strategy/prompt.ts). Default: the approved production strategy, as before.
-    const fromLab = req ? new URL(req.url).searchParams.get('from') === 'lab' : false;
+    // The SEO Lab's own monthly strategy (built in parallel by the Claude API, the production way;
+    // lib/seolab/strategy/prompt.ts). Until the lab has built one, the approved production strategy, so the
+    // Prompts list is never empty. The blog prompts use the same rule (lib/seolab/writerSystem.ts).
     let s: any;
     let plan: any;
-    if (fromLab) {
-      const lab = await latestLabStrategy().catch(() => null);
-      if (!lab?.plan) return NextResponse.json({ error: 'No lab strategy plan yet: build the lab strategy first (Monthly strategy, Build strategy)' }, { status: 404 });
+    let fromLab = false;
+    const lab = await latestLabStrategy().catch(() => null);
+    if (lab?.plan) {
       s = { period: `SEO Lab strategy, ${lab.period}` };
       plan = lab.plan;
+      fromLab = true;
     } else {
       s = await prisma.seo_strategies.findFirst({ where: { status: 'approved', plan_json: { not: null } }, orderBy: { id: 'desc' } });
-      if (!s?.plan_json) return NextResponse.json({ error: 'No approved Monthly Strategy found; approve one first (its priority keywords feed this page)' }, { status: 404 });
+      if (!s?.plan_json) return NextResponse.json({ error: 'No strategy yet: build the lab strategy first (Monthly strategy, Build strategy)' }, { status: 404 });
       plan = JSON.parse(s.plan_json);
     }
     // Priority order, so that when the day's proxy data runs out the keywords that matter most are done:
@@ -42,7 +43,7 @@ export async function GET(req?: Request) {
     const ordered = [...upcoming.map((b: any) => b.kw), ...(plan.keywords || []).map((k: any) => clean(k?.keyword)), ...past.map((b: any) => b.kw)].filter(Boolean);
     const max = Math.max(1, Number(process.env.LAB_DAILY_KEYWORDS) || 30);
     const keywords = [...new Set<string>(ordered)].slice(0, max);
-    if (!keywords.length) return NextResponse.json({ error: 'The approved strategy has no priority keywords' }, { status: 404 });
+    if (!keywords.length) return NextResponse.json({ error: `The ${fromLab ? 'lab' : 'approved'} strategy has no priority keywords` }, { status: 404 });
     const ahead = Math.max(1, Number(process.env.LAB_TERMS_DAYS_AHEAD) || 14) * 86_400_000;
     const due = [...new Set<string>(upcoming.filter((b: any) => Number.isFinite(b.t) && b.t <= now + ahead).map((b: any) => b.kw))].filter((k) => keywords.includes(k));
     // Terms already kept (last 30 days) cost nothing, so they are always included. When no blog is due soon
@@ -68,7 +69,7 @@ export async function GET(req?: Request) {
     // the Prompts list marks the others "data incomplete" for every role, without sending anyone the raw SERP.
     const saved = new Set((await listSerpSnapshots('IN').catch(() => [])).filter((x: any) => x.row && !x.row.error).map((x: any) => String(x.keyword).toLowerCase().trim()));
     const haveSerp = keywords.filter((k) => saved.has(k));
-    return NextResponse.json({ keywords, termsKeywords, keptTerms: kept, haveSerp, notes, source: fromLab ? s.period : `approved strategy${s.period ? ` (${s.period})` : ''}` });
+    return NextResponse.json({ keywords, termsKeywords, keptTerms: kept, haveSerp, notes, source: fromLab ? 'lab strategy' : 'approved strategy (no lab strategy yet)', period: s.period });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
