@@ -14,6 +14,7 @@ import { querySearchAnalytics, comparisonRanges } from '@/lib/searchConsole';
 import { searchPosts } from '@/lib/site';
 import { formatBrief, peopleAlsoAsk } from '@/lib/researchBrief';
 import { narrowCloneTerms } from './termSelect';
+import { pickLinkCandidates } from './linkPick';
 import { getSerpSnapshot } from './serpStore';
 
 // The rank check's saved Google India SERP (seolab_serp_snapshots), in the clone's liveSearch shape (the
@@ -147,7 +148,8 @@ export async function gatherLabBrief(keyword, { includeSurfer = true, only }: an
           if (!found.has(p.link)) found.set(p.link, { title, url: p.link, score: terms.filter((t) => title.toLowerCase().includes(t)).length });
         }
       }
-      return [...found.values()].filter((c) => c.score > 0).sort((a, b) => b.score - a.score).slice(0, 12);
+      // On topic only: a common word such as "irs" no longer qualifies a post by itself (lib/seolab/linkPick.ts).
+      return pickLinkCandidates(keyword, [...found.values()], 12);
     },
     ...(includeSurfer
       ? {

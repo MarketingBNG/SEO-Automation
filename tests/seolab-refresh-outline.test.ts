@@ -48,3 +48,26 @@ test('terms: filler words and disclaimer phrases never take a slot; a keyword wo
   const kept = selectTerms(raw, { keyword: 'company registration', totalPages: 3 }).terms.map((t) => t.term).sort();
   assert.deepEqual(kept, ['company', 'fbar', 'form 8938', 'pfic']);
 });
+
+test('internal links: a post needs the keyword\'s distinctive word; "irs" alone is not on topic', async () => {
+  const { pickLinkCandidates } = await import('../lib/seolab/linkPick');
+  const posts = [
+    { title: 'IRS non-discrimination testing for the 401(k) plan', url: 'https://usaindiacfo.com/insights/401k/' },
+    { title: 'Why India-based AIF needs to register with IRS', url: 'https://usaindiacfo.com/insights/aif/' },
+    { title: 'What is an EIN and How to Apply for it', url: 'https://usaindiacfo.com/insights/what-is-an-ein/' },
+    { title: 'EIN Number for Indian Founders', url: 'https://usaindiacfo.com/insights/ein-number-india/' },
+  ];
+  assert.deepEqual(pickLinkCandidates('irs ein application', posts).map((c) => c.url.split('/')[4]), ['what-is-an-ein', 'ein-number-india']);
+  // All common words: two of them in the title.
+  const reg = [
+    { title: 'US company registration from India: a guide', url: 'https://usaindiacfo.com/insights/a/' },
+    { title: 'GST registration in India', url: 'https://usaindiacfo.com/insights/b/' },
+  ];
+  assert.deepEqual(pickLinkCandidates('company registration in usa from india', reg).map((c) => c.url.split('/')[4]), ['a']);
+});
+
+test('terms: more filler words from the EIN prompt are dropped', () => {
+  const raw = ['must', 'assigned', 'purposes', 'entities', 'address', 'tax', 'form ss-4', 'responsible party', 'ein'].map((term) => ({ term, pages: 3, avg: 2 }));
+  const kept = selectTerms(raw, { keyword: 'irs ein application', totalPages: 3 }).terms.map((t) => t.term).sort();
+  assert.deepEqual(kept, ['ein', 'form ss-4', 'responsible party']);
+});

@@ -52,7 +52,11 @@ const GENERIC = new Set(('year years time times goes go going get gets make make
   'case cases example examples part parts number numbers type types process step steps option options detail details ' +
   'well able sure keep know even still back own however therefore usually often generally specific certain ' +
   'available required requirement requirements rules rule service services business businesses company companies ' +
-  'guide team experts expert support simple easy quick complete full total amount based include includes including').split(/\s+/));
+  'guide team experts expert support simple easy quick complete full total amount based include includes including ' +
+  // Prod, "irs ein application" (28 Dec): "must", "assigned", "purposes", "entities", "address", "tax" took slots.
+  'must assigned assign purpose purposes entity entities address addresses tax taxes form forms provide provided ' +
+  'following below above name names date dates apply applies applied may allow allows allowed issue issued ' +
+  'receive received request requested question questions answer answers check checks free online page site').split(/\s+/));
 const FURNITURE_SET = new Set(FURNITURE);
 
 // A term is furniture when it is one of the phrases above, or is built only out of their words.
