@@ -200,8 +200,12 @@ export function proxyLane(proxyUrl: string): string {
 
 export function buildOpenSerpHeaders(proxyUrl: string): Record<string, string> {
   if (!proxyUrl || !isValidProxyUrl(proxyUrl)) return {};
+  // The country of the home IP (residential sessions name it), so OpenSerp sets the browser's timezone to match the IP
+  // (core/profile_context.go timezoneForExitCountry). Not X-Proxy-Country, which would change OpenSerp's cache key.
+  const exit = proxyCountry(proxyUrl);
   return {
     "X-Proxy-URL": proxyUrl,
+    ...(exit ? { "X-Proxy-Exit-Country": exit.toUpperCase() } : {}),
   };
 }
 
@@ -407,14 +411,45 @@ export function rememberSession(proxyUrl: string, ok: boolean): void {
   if (ok) goodSession.set(lane, { url: proxyUrl, at: Date.now() });
   else if (goodSession.get(lane)?.url === proxyUrl) goodSession.delete(lane);
 }
+// Other countries a region's search may leave from when its own country's home IPs all get a captcha or rest:
+// WEBSHARE_FALLBACK_COUNTRIES="IN:us|ca,US:ca" (region:country|country, "off" for none). The search still asks
+// Google for the region's market: OpenSerp sends gl and uule (google/url.go), so Google answers for that market
+// from any IP. Each country is its own lane with its own breaker, so one country resting no longer stops a market.
+// Off by default: a test on 2026-12-28 (5 searches) found Google answers differently from another country's IPs
+// despite gl + uule. Same-country repeats shared 67% of the top domains; other-country fetches of the same searches
+// shared 12% (India from US IPs 0/8 and 3/9, US from Canadian IPs 0/7), so such a page is not the market's results.
+export function fallbackCountries(region?: string): string[] {
+  const raw = (process.env.WEBSHARE_FALLBACK_COUNTRIES ?? "off").trim();
+  if (!raw || raw.toLowerCase() === "off") return [];
+  const cc = (region || "").trim().toUpperCase();
+  const own = residentialCountry(region);
+  for (const pair of raw.split(",")) {
+    const [r, list] = pair.split(":").map((s) => (s || "").trim());
+    if (r.toUpperCase() !== cc || !list) continue;
+    return [...new Set(list.toLowerCase().split("|").map((s) => s.trim()).filter((c) => /^[a-z]{2}$/.test(c) && c !== own))];
+  }
+  return [];
+}
+
 async function residentialPool(region?: string): Promise<string[]> {
   const a = await residentialAccess();
   if (!a) return [];
-  const country = residentialCountry(region);
-  const tries = Math.min(10, Math.max(1, Number(process.env.LAB_RES_CAPTCHA_TRIES) || 6));
-  const fresh = Array.from({ length: tries }, () => residentialUrl(a, country));
-  const keep = goodSession.get(`res:${a.host}:${a.port}:${country}`);
   const keepMs = Math.max(0, Number(process.env.LAB_RES_KEEP_MIN ?? 15)) * 60_000;
-  if (keep && Date.now() - keep.at < keepMs && keep.url.includes(`@${a.host}:${a.port}`)) return [keep.url, ...fresh.slice(0, tries - 1)];
-  return fresh;
+  // One country's sessions: the session that last got a results page first (kept LAB_RES_KEEP_MIN), then new home IPs.
+  const sessions = (country: string, tries: number): string[] => {
+    const fresh = Array.from({ length: tries }, () => residentialUrl(a, country));
+    const keep = goodSession.get(`res:${a.host}:${a.port}:${country}`);
+    if (keep && Date.now() - keep.at < keepMs && keep.url.includes(`@${a.host}:${a.port}`)) return [keep.url, ...fresh.slice(0, tries - 1)];
+    return fresh;
+  };
+  const tries = Math.min(10, Math.max(1, Number(process.env.LAB_RES_CAPTCHA_TRIES) || 6));
+  const backupTries = Math.min(6, Math.max(1, Number(process.env.LAB_RES_FALLBACK_TRIES) || 3));
+  // The region's own country first, then each fallback country (client.ts keeps this order and skips resting lanes).
+  return [...sessions(residentialCountry(region), tries), ...fallbackCountries(region).flatMap((c) => sessions(c, backupTries))];
+}
+
+/** The 2-letter country a residential proxy URL leaves from ("in", "us"), or "" for any other proxy. */
+export function proxyCountry(proxyUrl: string): string {
+  const lane = proxyLane(proxyUrl);
+  return lane.startsWith("res:") ? lane.slice(lane.lastIndexOf(":") + 1) : "";
 }

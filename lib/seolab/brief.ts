@@ -8,6 +8,7 @@
 // Production lib/researchBrief.ts is imported for formatting only and is never modified.
 import { researchKeywords, listSites, getSiteRankings } from '@/lib/seranking';
 import { liveSearch, getTermsForKeyword } from '@/lib/openserp/adapters';
+import { cleanAiOverview } from '@/lib/openserp/aiOverview';
 import { isEngineLink } from '@/lib/openserp/terms';
 import { querySearchAnalytics, comparisonRanges } from '@/lib/searchConsole';
 import { searchPosts } from '@/lib/site';
@@ -29,13 +30,19 @@ async function savedIndiaSerp(keyword) {
         organic: d.organic.map((o) => { const link = isEngineLink(o.url) && o.domain ? o.domain : o.url; return { position: o.position, title: o.title, link, url: link, snippet: o.snippet, domain: o.domain }; }),
         people_also_ask: (d.peopleAlsoAsk || []).map((q) => ({ question: q.question, answer: q.answer || '' })),
         related_search: (d.relatedSearches || []).map((t) => ({ title: t })),
-        ai_overview: d.aiOverview?.text
-          ? { contents: [{ snippet: d.aiOverview.text }], references: (d.aiOverview.sources || []).map((x) => ({ link: x.url, title: x.title })) }
-          : undefined,
+        // Cleaned the same way as a live search (the copy was saved raw: source chips, feedback row, doubled names).
+        ai_overview: (() => {
+          const c = d.aiOverview?.text ? cleanAiOverview(d.aiOverview.text) : null;
+          if (!c?.text) return undefined;
+          const refs = (d.aiOverview.sources || []).map((x) => ({ link: x.url, title: x.title }));
+          return { contents: [{ snippet: c.text }], references: [...refs, ...c.sources.filter((s) => !refs.some((r) => String(r.title || '').toLowerCase() === s.toLowerCase())).map((title) => ({ link: '', title }))] };
+        })(),
       },
     },
   };
 }
+
+const SAVED_HOURS = 7 * 24;
 
 function withTimeout(promise, ms, label) {
   let timer: any;
@@ -85,14 +92,24 @@ export async function gatherLabBrief(keyword, { includeSurfer = true, only }: an
       const longtail = await researchKeywords('longtail', keyword, { limit: 15 }).catch(() => []);
       return { related, questions, similar, longtail };
     },
+    // The live search has its own limit inside the task's, so a saved copy is still used when the search runs out of
+    // time (the outer timer used to fire first, and the fallback never ran). Saved copies, newest kind first: the rank
+    // check's India snapshot (under 24 h), then the lab's last good answer for the same search (up to 7 days), labelled
+    // with its date in the prompt. No search is made for them.
     serp: async () => {
-      return liveSearch({ q: keyword, loc: 'United States' });
+      try {
+        return await withTimeout(liveSearch({ q: keyword, loc: 'United States' }), 150000, 'serp live search');
+      } catch (e) {
+        const saved = await liveSearch({ q: keyword, loc: 'United States', savedHours: SAVED_HOURS }).catch(() => null);
+        if (saved) return saved;
+        throw e;
+      }
     },
     serpIndia: async () => {
       try {
-        return await liveSearch({ q: keyword, loc: 'India', device: 'mobile' });
+        return await withTimeout(liveSearch({ q: keyword, loc: 'India', device: 'mobile' }), 150000, 'serpIndia live search');
       } catch (e) {
-        const saved = await savedIndiaSerp(keyword);
+        const saved = (await savedIndiaSerp(keyword)) || (await liveSearch({ q: keyword, loc: 'India', savedHours: SAVED_HOURS }).catch(() => null));
         if (saved) return saved;
         throw e;
       }
@@ -144,7 +161,10 @@ export async function gatherLabBrief(keyword, { includeSurfer = true, only }: an
       : {}),
   };
 
-  const timeouts = { tracked: 70000, surfer: 100000, serp: 65000, serpIndia: 65000, keywordData: 80000, internalLinks: 45000 };
+  // Google searches go through rotating proxy addresses, and Google often shows a captcha to several in a row (one
+  // US test: 4 captchas, the 5th address worked at 110 s). Each try takes 7-19 s plus a gap, so the 6 tries need
+  // about 2.5 minutes; 65 s left the US results "unavailable". All tasks run at once, inside the route's 300 s.
+  const timeouts = { tracked: 70000, surfer: 170000, serp: 170000, serpIndia: 170000, keywordData: 80000, internalLinks: 45000 };
   const entries = Object.entries(tasks).filter(([name]) => !only || only.includes(name));
   const settled = await Promise.allSettled(entries.map(([name, fn]) => withTimeout(fn(), timeouts[name] || 30000, name)));
   settled.forEach((r, i) => {

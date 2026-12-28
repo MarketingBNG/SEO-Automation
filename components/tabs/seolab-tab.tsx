@@ -187,7 +187,7 @@ export default function SeoLabTab() {
   // Full-brief lab prompts: production-style writer prompt per keyword, built server-side from
   // SE Ranking (real) + the SERPHouse/Surfer clones. Fetched on demand, one keyword at a time.
   const [labBusy, setLabBusy] = useState<Record<string, boolean>>({});
-  const [labPrompts, setLabPrompts] = useState<Record<string, { prompt: string; finalPrompt?: string; info: string; sections?: LabSections; keywordPlan?: unknown }>>({});
+  const [labPrompts, setLabPrompts] = useState<Record<string, { prompt: string; finalPrompt?: string; info: string; sections?: LabSections; keywordPlan?: unknown; collecting?: boolean }>>({});
   const [showTable, setShowTable] = useState(false);
   const [query, setQuery] = useState('');
   const [incompleteFirst, setIncompleteFirst] = useState(false);
@@ -307,7 +307,18 @@ export default function SeoLabTab() {
     toast(`Building the prompt for "${kw}" (can take a few minutes)…`);
     try {
       const n = kwNotes[kw];
-      const res = await labFetch(`/api/seolab/prompt?keyword=${encodeURIComponent(kw)}${n ? `&notes=${encodeURIComponent(n)}` : ''}`);
+      const url = `/api/seolab/prompt?keyword=${encodeURIComponent(kw)}${n ? `&notes=${encodeURIComponent(n)}` : ''}`;
+      // The prompt is built only from full data: while the server collects it (and waits out a resting country), it
+      // answers { collecting: true, message } and the row shows that line; the page asks again every 20 s.
+      let res = await labFetch(url);
+      let lost = 0;
+      while (res.status === 202 && res.body?.collecting) {
+        const msg = String(res.body.message || 'Collecting the data for this prompt…');
+        setLabPrompts((m) => ({ ...m, [kw]: { prompt: '', info: msg, collecting: true } }));
+        await bgSleep(20_000);
+        try { res = await labFetch(`${url}&poll=1`); lost = 0; }
+        catch (e) { if (++lost > 6) throw e; }
+      }
       const json = res.body;
       const failed = labError(res);
       if (failed) throw new Error(failed);
@@ -802,7 +813,7 @@ export default function SeoLabTab() {
                           )}
                         </>
                       ) : busy ? (
-                        <p className="text-sm text-muted-foreground">Building the prompt. It takes a few minutes; you can open other keywords meanwhile.</p>
+                        <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{lp?.collecting && lp.info ? lp.info : 'Building the prompt. It takes a few minutes; you can open other keywords meanwhile.'}</p>
                       ) : lp?.info ? (
                         <p className="text-sm text-red-700 [overflow-wrap:anywhere] dark:text-red-400">{lp.info}</p>
                       ) : (

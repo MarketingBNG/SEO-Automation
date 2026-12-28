@@ -14,5 +14,8 @@ export async function register() {
     installOverloadGuard();
     const { startScheduler } = await import('./lib/scheduler');
     startScheduler();
+    // The SEO Lab's own daily run (its own timer and store; nothing of production's): lib/seolab/scheduler.ts.
+    const { startLabScheduler } = await import('./lib/seolab/scheduler');
+    startLabScheduler();
   }
 }

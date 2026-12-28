@@ -39,7 +39,20 @@ const FURNITURE = [
   'skip to content', 'table of contents', 'frequently asked', 'faq', 'faqs', 'last updated',
   'published on', 'written by', 'min read', 'home page', 'back to top', 'view all', 'see more',
   'book a call', 'free consultation', 'talk to us', 'schedule a call', 'request a quote',
+  // Disclaimer boilerplate ("this is information, not tax advice"), read as a phrase across the comma (Test B, FBAR).
+  'information not tax', 'not tax advice', 'tax advice', 'legal advice', 'not legal', 'not intended', 'consult a',
 ];
+
+// One-word terms that are on most pages of any topic and tell the writer nothing to cover (Test B, FBAR: "goes",
+// "year", "time", "before", "report", "financial" took prompt slots). A one-word term is kept only when it names
+// something: a form, an acronym, a domain word not in this list.
+const GENERIC = new Set(('year years time times goes go going get gets make makes made need needs needed use used using ' +
+  'also many much new first last next before after during within without help helps important information ' +
+  'report reports reporting financial separate advice way ways day days month months people person thing things ' +
+  'case cases example examples part parts number numbers type types process step steps option options detail details ' +
+  'well able sure keep know even still back own however therefore usually often generally specific certain ' +
+  'available required requirement requirements rules rule service services business businesses company companies ' +
+  'guide team experts expert support simple easy quick complete full total amount based include includes including').split(/\s+/));
 const FURNITURE_SET = new Set(FURNITURE);
 
 // A term is furniture when it is one of the phrases above, or is built only out of their words.
@@ -110,6 +123,7 @@ export function selectTerms(raw: RawTerm[] | null | undefined, options: SelectOp
 
   const cleaned = list.filter((t) => {
     if (!keepFurniture && isFurniture(t.term)) { dropped.furniture++; return false; }
+    if (!keepFurniture && words(t.term).length === 1 && GENERIC.has(t.term.toLowerCase().trim()) && !keywordWords.includes(t.term.toLowerCase().trim())) { dropped.furniture++; return false; }
     return true;
   });
 

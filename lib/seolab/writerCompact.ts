@@ -10,7 +10,7 @@
 import * as settings from '@/lib/settings';
 import prisma from '@/lib/prisma';
 import { goalBlock } from '@/lib/goal';
-import { relevantTo, dropRepeats, insightLines } from '@/lib/promptHygiene';
+import { dropRepeats, insightLines, clientQuestionLines } from './promptHygiene';
 
 const RULES = (maxWords) => `ACCURACY FIRST. Readers include CAs and CPAs who will spot a wrong number or a misquoted statute. Accuracy beats cleverness.
 
@@ -63,8 +63,8 @@ STRUCTURE (in this order)
 7 Numbered <ol> of 3-8 steps for procedures, each starting with a verb, saying which country.
 8 What the USAIndiaCFO team checks across both countries for this reader and why (e.g. "we match the Form 16 salary to the US return month by month"). First-hand observations only from the brief's client questions; otherwise [PRACTITIONER NOTE NEEDED: what to add]. No "Our take" boxes, service lists or outcome promises.
 9 Common mistakes or edge cases: the mistake, why it happens, how to fix it.
-10 What most guides miss: lesser-known parts from official sources (missed elections and safe harbors, exceptions, deadlines that differ between forms, apparent contradictions and how guidance resolves them, "Recently changed" with the date). Lawful planning only; never "loophole".
-11 Records checklist: numbered records to pull and checks to make, each findable.
+10 Optional, only when the topic has them, else fold into the sections or Common mistakes: What most guides miss, the lesser-known parts from official sources (missed elections and safe harbors, exceptions, deadlines that differ between forms, apparent contradictions and how guidance resolves them, "Recently changed" with the date). Lawful planning only; never "loophole".
+11 Optional, only when the reader has records to gather that a table or the steps do not already list: Records checklist, numbered records to pull and checks to make, each findable.
 12 FAQ: <h2>Frequently Asked Questions</h2> near the end, 2-4 <h3> questions.
 13 Disclaimer: "This article is general information, not tax, legal or financial advice for your situation. Rules are stated as of <date>. Consult a qualified professional in each country before acting."
 14 Calls to action where the reader decides: with a main decision, the primary CTA goes straight after the section that compares the options, under a short heading in the reader's words ("Deciding who should own the US entity?"): who the call is for, the 2-3 things to bring, what the team will discuss; then a short closing CTA at the end (may follow the disclaimer) saying what to have ready. With no single decision point, one CTA after the checklist or conclusion. Use the request's CALL TO ACTION service and its link exactly, on descriptive anchor text; at most two CTAs, both that link; no "free", hype, urgency or expired deadline. Body links to service pages are plain links, not CTAs.
@@ -112,7 +112,7 @@ DASHBOARD RULES
 - Placeholders [PRACTITIONER NOTE NEEDED: ...] and [VISUAL SUGGESTION: ...] are allowed (publishing waits until the reviewer replaces them). Never write notes to us in the article ("Here is your...", "CTA section", "Meta description:", "I hope this helps").
 - Facts go only in ===FACTS===; FAQ sources (each question with source and market, e.g. "paa, US") as bullets at the end of ===RESEARCH_NOTES===.
 
-CHECK BEFORE OUTPUT (the dashboard checks these and sends the draft back on a miss): every hard claim verified and in ===FACTS===; period, regime and jurisdiction on every figure, correct Act, no Form 48 for FY 2025-26; none of the known traps; keyword placements as planned, no stuffing; title 50-60 and meta 120-156 characters; opening gives the situation and the reader's first question, then the direct answer, with country and period before the second H2; headings read as the reader's questions; choices in business terms before the law; forms and acronyms introduced where the reader acts; standalone H2 openings; a worked example where it makes a rule clear, a <th> table, numbered steps, the team-check note, a records checklist before the closing CTA; FAQ of 2-4 real questions with 40-60 word answers; 2+ primary-source links and 3-8 internal links; disclaimer, and the CTA after the main decision section plus a short closing one (or one after the checklist), with the request's link; zero em dashes, banned words, leftover [VERIFY]; no promotional claims; within the word cap; every rule stated in full. Re-read as the reader: can they tell which case is theirs, what records to pull and what to do next?`;
+CHECK BEFORE OUTPUT (the dashboard checks these and sends the draft back on a miss): every hard claim verified and in ===FACTS===; period, regime and jurisdiction on every figure, correct Act, no Form 48 for FY 2025-26; none of the known traps; keyword placements as planned, no stuffing; title 50-60 and meta 120-156 characters; opening gives the situation and the reader's first question, then the direct answer, with country and period before the second H2; headings read as the reader's questions; choices in business terms before the law; forms and acronyms introduced where the reader acts; standalone H2 openings; a worked example where it makes a rule clear, a <th> table, numbered steps, the team-check note, a records checklist only where the reader has records to gather; FAQ of 2-4 real questions with 40-60 word answers; 2+ primary-source links and 3-8 internal links; disclaimer, and the CTA after the main decision section plus a short closing one, with the request's link; zero em dashes, banned words, leftover [VERIFY]; no promotional claims; within the word cap; every rule stated in full. Re-read as the reader: can they tell which case is theirs, what records to pull and what to do next?`;
 
 const OUTPUT = `OUTPUT: plain text in EXACTLY this format, nothing before or after:
 ===TITLE===
@@ -138,7 +138,8 @@ export async function buildLabCompactSystemPrompt({ from = 'lab', keyword = '' }
   const activeSkill = await prisma.writing_skills.findFirst({ where: { status: 'active' }, orderBy: { id: 'desc' } });
   // Only client questions that fit the keyword (as production's buildSystemPrompt(keyword)).
   const recent = await prisma.client_insights.findMany({ where: { status: 'approved' }, select: { title: true, overview: true }, orderBy: { id: 'desc' }, take: keyword ? 60 : 5 });
-  const insights = keyword ? relevantTo(keyword, recent, (i) => `${i.title || ''} ${i.overview || ''}`, 5) : recent;
+  // Line by line: one meeting's insight lists 8-10 themes on different subjects, so only the lines on this topic go in.
+  const clientLines = keyword ? clientQuestionLines(keyword, recent, 10) : recent.map((i) => insightLines(i.overview || ''));
 
   let period = '';
   let plan = null;
@@ -176,8 +177,8 @@ export async function buildLabCompactSystemPrompt({ from = 'lab', keyword = '' }
     RULES(maxWords),
     lessons ? `LESSONS LEARNED (reviewers' rejections, held blogs, fact-check corrections, post performance; follow them):\n${lessons}` : '',
     memory || '',
-    activeSkill ? `CONTENT WRITING SKILL (refreshed every ~15 days from high-engagement blogs and our analytics; apply on top of the rules above, never at the cost of accuracy):\n${activeSkill.skill_content}` : '',
-    insights.length ? `REAL CLIENT QUESTIONS (approved themes from client meetings; use for angles, examples and FAQ questions when relevant; in English; never name or identify a client):\n${insights.map((i) => `- ${insightLines(i.overview)}`).join('\n')}` : '',
+    activeSkill ? `CONTENT WRITING SKILL (refreshed every ~15 days from high-engagement blogs and our analytics; apply on top of the rules above, never at the cost of accuracy). Where this skill asks for a byline, author or reviewer block, photos, a TL;DR, a table of contents or analytics work, leave it out: the dashboard adds the byline and the rules above win.\n${activeSkill.skill_content}` : '',
+    clientLines.length ? `REAL CLIENT QUESTIONS (approved themes from client meetings on this topic; use for angles, examples and FAQ questions when relevant; in English; never name or identify a client):\n${clientLines.map((l) => `- ${l}`).join('\n')}` : '',
     strategy,
     OUTPUT,
   ].filter(Boolean).join('\n\n');
@@ -200,10 +201,17 @@ export function cleanOverviewText(text) {
   return t.replace(/\s+/g, ' ').trim();
 }
 
+// Why a Google search failed, in a few words, so the line says more than "US Google results".
+const searchWhy = (n: string) =>
+  /BUDGET|cap\b/i.test(n) ? 'search budget used up today'
+    : /timed out/i.test(n) ? 'the search took too long this run'
+    : /PROXY_ROTATION_EXHAUSTED|blocked|captcha|429|rest/i.test(n) ? 'Google blocked every proxy address tried this run'
+    : /different query/i.test(n) ? 'Google showed results for a different search'
+    : '';
 const short = (note) => {
   const n = String(note || '');
-  if (/^serp unavailable/i.test(n)) return /BUDGET|cap/i.test(n) ? 'US Google results (search budget used up today)' : 'US Google results';
-  if (/^serpIndia unavailable/i.test(n)) return 'India Google results';
+  if (/^serp unavailable/i.test(n)) return searchWhy(n) ? `US Google results (${searchWhy(n)})` : 'US Google results';
+  if (/^serpIndia unavailable/i.test(n)) return searchWhy(n) ? `India Google results (${searchWhy(n)})` : 'India Google results';
   if (/^ownRankings/i.test(n)) return 'our pages in Search Console';
   if (/^internalLinks/i.test(n)) return 'internal link candidates (website connection)';
   if (/^keywordData/i.test(n)) return 'SE Ranking keyword research';
@@ -261,8 +269,15 @@ export function formatLabBriefCompact(brief, chosen, aiOverviewSummary) {
   if (us.length || india.length) {
     const main = us.length ? us : india;
     const ours = (list) => list.find((r) => String(r.link || '').includes('usaindiacfo.com'));
-    const where = [us.length ? (ours(us) ? `#${ours(us).position} in the US (${ours(us).link})` : 'not in the US top results') : '', india.length ? (ours(india) ? `#${ours(india).position} in India (${ours(india).link})` : 'not in the India top results') : ''].filter(Boolean).join('; ');
-    L.push(`Google top results (${us.length ? 'US' : 'India'}; match their intent and format, then beat them on accuracy and usefulness). usaindiacfo.com: ${where}.\n${main.slice(0, 8).map((r) => `#${r.position} ${String(r.title || '').replace(/\s+/g, ' ').trim()} (${r.link})`).join('\n')}`);
+    // A short list (a half-read page or an old saved copy) is not the top 10: say how many could be read, and never
+    // claim we are "not in the top results" from it.
+    const absent = (list, market) => (list.length >= 5 ? `not in the ${market} top results` : `not among the ${list.length} ${market} results that could be read`);
+    const where = [us.length ? (ours(us) ? `#${ours(us).position} in the US (${ours(us).link})` : absent(us, 'US')) : '', india.length ? (ours(india) ? `#${ours(india).position} in India (${ours(india).link})` : absent(india, 'India')) : ''].filter(Boolean).join('; ');
+    // A saved copy (the live search could not run this time) says so, with its date.
+    const savedAt = (us.length ? brief.serp : brief.serpIndia)?.savedAt;
+    const saved = savedAt ? `, a saved copy from ${String(savedAt).slice(0, 10)} because the live search could not run this time` : '';
+    const partial = main.length < 5 ? ` Only ${main.length} result${main.length === 1 ? '' : 's'} could be read this run, so this is not the full top 10: check the rest in your own search.` : '';
+    L.push(`Google top results (${us.length ? 'US' : 'India'}${saved}; match their intent and format, then beat them on accuracy and usefulness). usaindiacfo.com: ${where}.${partial}\n${main.slice(0, 8).map((r) => `#${r.position} ${String(r.title || '').replace(/\s+/g, ' ').trim()} (${r.link})`).join('\n')}`);
   }
   // Google's answer box above the results (often the official source, e.g. irs.gov), which the list above does not count.
   const fs = brief.serp?.results?.results?.featured_snippet || brief.serpIndia?.results?.results?.featured_snippet;

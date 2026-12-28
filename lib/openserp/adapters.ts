@@ -1,6 +1,7 @@
 // Adapter layer: the same function names and return shapes as lib/serphouse.ts, lib/surfer.ts and lib/seranking.ts in
 // SEO-Automation, so the app can switch over one function at a time with no change in its callers.
-import { searchFirst, searchAll, hostOf, type Feature } from './client';
+import { cleanAiOverview } from './aiOverview';
+import { searchFirst, searchAll, savedSearch, hostOf, type Feature } from './client';
 import { getTermsForKeyword as terms, unwrapRedirect, isEngineLink } from './terms';
 import { difficulty } from './difficulty';
 import { history, readKeywords } from './tracker';
@@ -11,15 +12,26 @@ const MARKET: Record<string, { region: string; lang: string }> = { 'United State
 const of = (f: Feature[] = [], ...types: string[]) => f.filter((x) => types.includes(x.type));
 
 
-export async function liveSearch({ q, loc = 'India' }: { q: string; domain?: string; lang?: string; device?: string; loc?: string; timeoutMs?: number }) {
+export async function liveSearch({ q, loc = 'India', savedHours }: { q: string; domain?: string; lang?: string; device?: string; loc?: string; timeoutMs?: number; savedHours?: number }) {
   const m = MARKET[loc] || { region: 'US', lang: 'EN' };
   const opts = { limit: 10, ...m };
+  // savedHours: no search, the lab's last good answer for this search (up to that age), in the same shape, with savedAt.
+  if (savedHours) {
+    const s = await savedSearch('google', q, opts, savedHours);
+    if (!s) throw new Error(`no saved Google ${m.region} result from the last ${Math.round(savedHours / 24)} days`);
+    return { ...shapeLive(s), savedAt: new Date(s.savedAt).toISOString() };
+  }
   // Google only, as production (SERPHouse is Google): one fresh retry (past the cache) when its answer is missing
   // or for the wrong query. When Google cannot answer (blocked, cap, breaker) this fails: the callers then use the
   // saved snapshot or mark the keyword's data incomplete (Retry), never another engine's results.
   let r = await searchFirst(q, opts, ['google']);
   if (r.error || r.unrelated || !r.results.length) r = await searchFirst(q, { ...opts, fresh: true }, ['google']);
   if (r.error || r.unrelated || !r.results.length) throw new Error(r.error || (r.unrelated ? 'Google answered for a different query' : 'Google gave no results'));
+  return shapeLive(r);
+}
+
+// A Google answer from the clone in SerpHouse's live search shape (what production's brief reads).
+function shapeLive(r: any) {
   const f = r.features || [];
   // A page saved before the client split them off still carries People-also-ask answers as rows with a negative rank.
   const rowPaa = r.results.filter((x) => x.rank < 0 && x.title);
@@ -61,31 +73,7 @@ export async function liveSearch({ q, loc = 'India' }: { q: string; domain?: str
 
 const isGoogleHost = (u: string) => /(^|\.)(google\.[a-z.]{2,6}|googleusercontent\.com|gstatic\.com|youtube\.com)$/i.test(hostOf(unwrapRedirect(u)) || '');
 
-// Where the readable overview ends: the feedback row, the disclaimer and the sources panel that follow it.
-const OVERVIEW_END = /AI responses may include mistakes|Learn more\s*Copied|Copied to clipboard|Failed to copy|Good response\s*Bad response|About this response|Show all\s*Show less|Dive deeper in AI Mode|A copy of this chat|Thanks for letting us know|Share a few details|For (legal|financial|medical) advice, consult/i;
-// A source chip: a site name, maybe with a short label in brackets, then "+N" (more sources), often printed twice.
-const CHIP = /([A-Z][\w&'.-]*(?:\s+(?:of|for|and|the|[A-Z][\w&'.-]*)){0,6}(?:\s*\([^()]{1,24}\))?)\+\d+/g;
-
-/** Google's AI Overview text as the clone reads it, cleaned: cut where the overview ends, source chips removed
- *  (their site names returned as sources), doubled words ("EntityCheckEntityCheck") and stray spacing fixed. */
-export function cleanAiOverview(raw: string): { text: string; sources: string[] } {
-  let t = String(raw || '').replace(/^\s*AI (Overview|Mode replied:?)\s*/i, '').replace(/\[Highlight (start|end)\]\s*/gi, '');
-  const end = t.search(OVERVIEW_END);
-  if (end >= 0) t = t.slice(0, end);
-  const sources: string[] = [];
-  t = t.replace(CHIP, (_m, name: string) => {
-    const n = name.replace(/\s+/g, ' ').trim();
-    if (n.length >= 2 && !sources.includes(n)) sources.push(n);
-    return ' ';
-  });
-  t = t.replace(/\b([A-Z][A-Za-z]{2,})\1\b/g, '$1') // EntityCheckEntityCheck
-    .replace(/([a-z0-9)])\.([A-Z])/g, '$1. $2') // "returns.Operations" -> "returns. Operations"
-    .replace(/([a-z]{3,})([A-Z][a-z]{2,})/g, '$1 $2') // "employeesOperate" -> "employees Operate" (not YouTube, McKenzie)
-    .replace(/\s+([.,;:])/g, '$1')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return { text: t, sources: sources.slice(0, 10) };
-}
+export { cleanAiOverview } from './aiOverview';
 
 // The bare host of a URL or domain string, with redirect wrappers resolved and www./m./amp./mobile. stripped,
 // so www.example.com, m.example.com and a google.com/url?q=https://example.com/... all compare as example.com.

@@ -17,7 +17,8 @@ const DIR = path.resolve(process.env.LAB_DATA || path.join(process.cwd(), 'data'
 const STATE_KEY = 'guard:state';
 
 type EngineState = { day: string; used: number; blocks: number; pausedUntil: number };
-export type GuardOpts = { lane?: string };
+// retry: the next try of the same search after a block, from a new home IP (residential); it waits a short gap.
+export type GuardOpts = { lane?: string; retry?: boolean };
 
 const gaps: Record<string, [number, number]> = { google: [45000, 120000], bing: [8000, 20000], duckduckgo: [10000, 25000] };
 const caps: Record<string, number> = { google: 1500, bing: 0, duckduckgo: 0 };
@@ -31,6 +32,10 @@ const LANE_BREAKER_MIN = (process.env.LAB_LANE_BREAKER_MIN || '15,45,120').split
 const isResLane = (lane?: string) => !!lane && lane.startsWith('res:');
 const RES_GAP_SEC = (process.env.LAB_GAP_RESIDENTIAL_SEC || '20,45').split(',').map(Number).filter((n) => n > 0);
 const RES_BREAKER_MIN = (process.env.LAB_RES_BREAKER_MIN || '10,30,90').split(',').map(Number).filter((n) => n > 0);
+// After a captcha or 429 on a residential lane the next try leaves from a NEW home IP, which Google has not seen, so the
+// 20-45 s gap between searches is not needed there (LAB_RES_RETRY_GAP_SEC, default "3,8"). The 20-45 s gap made the 6
+// tries of one search take over 4 minutes, so a search with 3-4 captchas in a row ran out of time and came back empty.
+const RES_RETRY_GAP_SEC = (process.env.LAB_RES_RETRY_GAP_SEC || '3,8').split(',').map(Number).filter((n) => n >= 0);
 
 const today = () => new Date().toISOString().slice(0, 10);
 const stateKey = (engine: string, lane?: string) => (lane ? `${engine}:${lane}` : engine);
@@ -67,7 +72,11 @@ function pruneExpiredLanes(all: Record<string, EngineState>) {
 
 const lastAt = new Map<string, number>();
 const queue = new Map<string, Promise<unknown>>();
-const jitter = (engine: string, lane?: string) => {
+const jitter = (engine: string, lane?: string, retry = false) => {
+  if (retry && isResLane(lane) && RES_RETRY_GAP_SEC.length) {
+    const [ra, rb] = [RES_RETRY_GAP_SEC[0] * 1000, (RES_RETRY_GAP_SEC[1] ?? RES_RETRY_GAP_SEC[0]) * 1000];
+    return ra + Math.random() * (rb - ra);
+  }
   const [a, b] = isResLane(lane) && RES_GAP_SEC.length ? [RES_GAP_SEC[0] * 1000, (RES_GAP_SEC[1] ?? RES_GAP_SEC[0]) * 1000] : gaps[engine] || [8000, 20000];
   const k = Number(process.env.LAB_GAP_SCALE ?? 1);
   return (a + Math.random() * (b - a)) * k;
@@ -127,7 +136,7 @@ export function guarded<T>(engine: string, fn: () => Promise<T>, opts: GuardOpts
 
     checkLimits(await load());
 
-    const wait = (lastAt.get(key) || 0) + jitter(engine, lane) - Date.now();
+    const wait = (lastAt.get(key) || 0) + jitter(engine, lane, opts.retry) - Date.now();
     if (wait > 0) await sleep(wait);
 
     // Re-read after sleep (locked) so parallel lanes and processes never overwrite each other or ignore a fresh block/cap.
@@ -203,6 +212,14 @@ export async function usage() {
 }
 
 const cacheKey = (key: unknown) => 'cache:' + createHash('sha256').update(JSON.stringify(key)).digest('hex').slice(0, 32);
+
+// A saved answer and when it was saved, up to maxHours old (the brief's fallback when a live search cannot run).
+export async function cacheGetAged<T>(key: unknown, maxHours: number): Promise<{ value: T; at: number } | null> {
+  try {
+    const hit = await kvGet<{ at: number; value: T }>(cacheKey(key));
+    return hit && Date.now() - hit.value.at < maxHours * 3600000 ? { value: hit.value.value, at: hit.value.at } : null;
+  } catch { return null; }
+}
 
 export async function cacheGet<T>(key: unknown, ttlHours = 24): Promise<T | null> {
   try {

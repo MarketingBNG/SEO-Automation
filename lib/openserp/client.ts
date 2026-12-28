@@ -1,5 +1,5 @@
-import { guarded, cacheGet, cachePut, reportBlock, reportOk, EngineBlocked, isLanePaused, laneLastUsedAt, lanePausedUntil } from './guard';
-import { resolveProxyUrl, resolveProxyPool, proxyLane, buildOpenSerpHeaders, isWebshareProxy, webshareBudget, rememberSession } from './webshareProxy';
+import { guarded, cacheGet, cacheGetAged, cachePut, reportBlock, reportOk, EngineBlocked, isLanePaused, laneLastUsedAt, lanePausedUntil } from './guard';
+import { resolveProxyUrl, resolveProxyPool, proxyLane, proxyCountry, buildOpenSerpHeaders, isWebshareProxy, webshareBudget, rememberSession } from './webshareProxy';
 import { isNonRetryableRankError, isTransientBlockError } from '../seolab/indiaRankPolicy';
 // Module 1: thin client for a self-hosted OpenSerp server (openserp/, github.com/karust/openserp).
 // No API key and no per-search billing. Set OPENSERP_URL (default http://127.0.0.1:7000) and, when the
@@ -24,7 +24,9 @@ export type SerpResult = {
 };
 
 export type Feature = { type: string; title?: string; text?: string; items?: { title?: string; text?: string; link?: string }[]; links?: { title?: string; url?: string }[] };
-export type SerpResponse = { engine: Engine; results: SerpResult[]; features?: Feature[]; error?: string; unrelated?: boolean; incomplete?: boolean; ads?: SerpResult[] };
+// via: the country of the home IP that fetched the page when it was not the market's own (a fallback country; Google
+// still answered for the market through gl + uule).
+export type SerpResponse = { engine: Engine; results: SerpResult[]; features?: Feature[]; error?: string; unrelated?: boolean; incomplete?: boolean; ads?: SerpResult[]; via?: string };
 
 const STOP = new Set(['for', 'the', 'and', 'how', 'to', 'in', 'of', 'a', 'an', 'is', 'do', 'does', 'with', 'from', 'on', 'my', 'vs', 'what', 'can', 'i']);
 /** An engine sometimes answers with a SERP for another topic. A SERP is "unrelated" when fewer than 30% of its results
@@ -65,11 +67,20 @@ export async function search(engine: Engine, text: string, o: SearchOpts = {}): 
   return r;
 }
 
+const searchCacheKey = (engine: Engine, text: string, o: SearchOpts) => ({ engine, text, limit: o.limit ?? 10, lang: o.lang, region: o.region, extract: o.extract, site: o.site, ...(o.start ? { start: o.start } : {}) });
+
+/** The last good answer this lab saved for the same search, up to maxHours old, with when it was saved; no search is
+ *  made. The writer brief uses it when the live search cannot run this time (captchas on every new address). */
+export async function savedSearch(engine: Engine, text: string, o: SearchOpts, maxHours: number): Promise<(SerpResponse & { savedAt: number }) | null> {
+  const hit = await cacheGetAged<SerpResponse>(searchCacheKey(engine, text, o), maxHours);
+  return hit && !hit.value.error && hit.value.results?.length ? { ...hit.value, savedAt: hit.at } : null;
+}
+
 async function searchOnce(engine: Engine, text: string, o: SearchOpts = {}): Promise<SerpResponse> {
   // Production's SERP data is Google's (SERPHouse), so the lab's is too: no other engine is ever searched.
   if (engine !== 'google') return { engine, results: [], error: `Only Google is searched (as production does through SERPHouse); ${engine} is off` };
   if (engine === 'google' && !googleAllowed()) return { engine, results: [], error: 'Google is paused until 6 pm IST (OPENSERP_GOOGLE_FROM)' };
-  const key = { engine, text, limit: o.limit ?? 10, lang: o.lang, region: o.region, extract: o.extract, site: o.site, ...(o.start ? { start: o.start } : {}) };
+  const key = searchCacheKey(engine, text, o);
   const hit = o.fresh ? null : await cacheGet<SerpResponse>(key);
   if (hit) return hit;
   // Google stopped honouring num= (results per page), so a limit above 10 used to come back as one page:
@@ -104,7 +115,10 @@ async function searchOnce(engine: Engine, text: string, o: SearchOpts = {}): Pro
   const restingSet = new Set<string>();
   if (!enginePaused) for (const u of rawPool) if (await isLanePaused(engine, proxyLane(u))) restingSet.add(u);
   const resting = (u: string) => restingSet.has(u);
-  const pool = [...rawPool].sort((x, y) => Number(resting(x)) - Number(resting(y)) || laneLastUsedAt(engine, proxyLane(x)) - laneLastUsedAt(engine, proxyLane(y)));
+  // Residential keeps its order (the region's own country, then the fallback countries); only resting lanes move back.
+  const resRaw = rawPool.length > 0 && proxyLane(rawPool[0]).startsWith('res:');
+  const homeCountry = resRaw ? proxyCountry(rawPool[0]) : '';
+  const pool = [...rawPool].sort((x, y) => Number(resting(x)) - Number(resting(y)) || (resRaw ? 0 : laneLastUsedAt(engine, proxyLane(x)) - laneLastUsedAt(engine, proxyLane(y))));
   if (!pool.length) {
     return { engine, results: [], error: `PROXY_REQUIRED: No Webshare proxy available for region=${o.region || 'default'}. Check WEBSHARE_API_TOKEN; searches never go direct.` };
   }
@@ -115,8 +129,11 @@ async function searchOnce(engine: Engine, text: string, o: SearchOpts = {}): Pro
   const resPool = proxyLane(pool[0]).startsWith('res:');
   const maxTries = resPool ? pool.length : Math.max(1, Math.min(pool.length, Number(process.env.OPENSERP_PROXY_MAX_RETRIES) || 3));
   let resBlocks = 0;
+  // Residential, per country lane: tries and captchas of this search, so only a country whose every try got a captcha rests.
+  const laneTries = new Map<string, number>(), laneBlocks = new Map<string, number>();
+  const restFullyBlockedLanes = async () => { if (resPool) for (const [lane, n] of laneTries) if (n && laneBlocks.get(lane) === n) await reportBlock(engine, lane); };
   const blockedTry = async (proxy: string, lane: string, why: string): Promise<{ next: string }> => {
-    if (resPool) { rememberSession(proxy, false); resBlocks++; return { next: `${why}; next try from a new IP` }; }
+    if (resPool) { rememberSession(proxy, false); resBlocks++; laneBlocks.set(lane, (laneBlocks.get(lane) || 0) + 1); return { next: `${why}; next try from a new IP` }; }
     await reportBlock(engine, lane);
     return { next: why };
   };
@@ -131,6 +148,7 @@ async function searchOnce(engine: Engine, text: string, o: SearchOpts = {}): Pro
     const headers = buildOpenSerpHeaders(proxy);
     if (!headers['X-Proxy-URL'] || !(await isWebshareProxy(proxy))) continue;
     tried++;
+    laneTries.set(lane, (laneTries.get(lane) || 0) + 1);
     let step: Step;
     try {
       step = await guarded(engine, async (): Promise<Step> => {
@@ -145,7 +163,11 @@ async function searchOnce(engine: Engine, text: string, o: SearchOpts = {}): Pro
           json = await res.json().catch(() => ({}));
         }
         const message = String(json.error?.message || json.message || json.error || res.statusText || '');
-        const blocked = [403, 429, 502, 503].includes(res.status) && /captcha|block|rate|denied|unusual|too many/i.test(JSON.stringify(json));
+        // OpenSerp names the failure in "error" ("captcha_detected", "blocked", "proxy_connect"...: core/server.go
+        // mapSearchError; "code" is the HTTP status). Only without a name is the text read, and then not for "rate",
+        // which also matched "generate" or "separate" inside a proxy error.
+        const code = typeof json.error === 'string' && /^[a-z_]+$/.test(json.error) ? json.error : String(json.error?.code || '');
+        const blocked = code ? /^(captcha_detected|blocked)$/.test(code) : [403, 429, 502, 503].includes(res.status) && /captcha|blocked|rate.?limit|denied|unusual traffic|too many/i.test(JSON.stringify(json));
         if (blocked || res.status === 429) return blockedTry(proxy, lane, `blocked (${res.status})`);
         if (!res.ok) {
           const err = { status: res.status, message: `${message} ${JSON.stringify(json)}` };
@@ -174,14 +196,15 @@ async function searchOnce(engine: Engine, text: string, o: SearchOpts = {}): Pro
         if (!results.length) return blockedTry(proxy, lane, 'empty page (probably blocked)');
         await reportOk(engine, lane);
         rememberSession(proxy, true);
-        const out: SerpResponse = { engine, results, features: serpFeatures, ads };
+        const country = proxyCountry(proxy);
+        const out: SerpResponse = { engine, results, features: serpFeatures, ads, ...(country && homeCountry && country !== homeCountry ? { via: country } : {}) };
         if (isUnrelatedSerp(text, results)) { out.unrelated = true; return { done: out }; } // flagged, not cached
         // A short Google page (ads, bank or map boxes push organic results off it) is what Google shows for the
         // query, as SERPHouse would report it: kept and cached like any page. Marked incomplete and not cached, it
         // was searched again on every pass and Retry, spending proxy data for the same short page.
         await cachePut(key, out);
         return { done: out };
-      }, { lane });
+      }, { lane, retry: resPool && resBlocks > 0 });
     } catch (e: any) {
       if (e instanceof EngineBlocked) {
         // This address is resting or hit its own cap: try the next one. Engine-wide pause or cap: stop.
@@ -192,16 +215,17 @@ async function searchOnce(engine: Engine, text: string, o: SearchOpts = {}): Pro
       if (isTransientBlockError(err)) { lastReason = String(e?.message || e); continue; }
       return { engine, results: [], error: `OpenSerp ${engine}: ${e?.message || e}` };
     }
-    if ('done' in step) return step.done;
+    if ('done' in step) { await restFullyBlockedLanes(); return step.done; }
     lastReason = step.next;
   }
-  // Residential: every try of this search got a captcha, so the country rests now (10, then 30, then 90 minutes).
+  // Residential: each country whose every try in this search got a captcha rests now (10, then 30, then 90 minutes).
+  await restFullyBlockedLanes();
   if (resPool && resBlocks && resBlocks === tried) {
-    await reportBlock(engine, proxyLane(pool[0]));
+    const countries = [...new Set([...laneTries.keys()].map((l) => l.slice(l.lastIndexOf(':') + 1).toUpperCase()))].join(', then ');
     return {
       engine,
       results: [],
-      error: `PROXY_ROTATION_EXHAUSTED: ${engine} showed a captcha to all ${tried} ${o.region === 'IN' ? 'India' : o.region || ''} home IPs tried for this search, so ${o.region === 'IN' ? 'India' : 'these'} searches rest for a while. Blocked addresses rest and are tried again later.`,
+      error: `PROXY_ROTATION_EXHAUSTED: ${engine} showed a captcha to all ${tried} home IPs tried for this ${o.region === 'IN' ? 'India' : o.region || ''} search (${countries}), so ${o.region === 'IN' ? 'India' : 'these'} searches rest for a while. Blocked addresses rest and are tried again later.`,
     };
   }
   // Nothing was tried because every address is resting after a block: say so, and when they are back, instead of

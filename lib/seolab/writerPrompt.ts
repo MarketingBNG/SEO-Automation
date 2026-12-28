@@ -5,11 +5,14 @@
 import { gatherLabBrief } from './brief';
 import { formatBrief, aiOverviewSummary } from '@/lib/researchBrief';
 import { buildKeywordPlan } from '@/lib/blogKeywords';
-import { chooseKeywords, planForPrompt } from '@/lib/keywordPlanner';
+import { chooseKeywords, planForPrompt } from './keywordPlanner';
 import { topResultsLength, visibleWords } from '@/lib/topLength';
 import { lengthTarget } from '@/lib/strategy/core';
 import { ctaFor, approvedFactsFor } from '@/lib/anthropic';
+import { refreshUrlFrom, dropRefreshTarget, refreshBlock } from './refreshContext';
 import { buildLabSystemPrompt } from './writerSystem';
+import { refreshMustKeep, pageHeadings, competitorSections } from './refreshOutline';
+import { isEngineLink } from '@/lib/openserp/terms';
 import { buildLabCompactSystemPrompt, formatLabBriefCompact, overviewOf } from './writerCompact';
 
 // Short prompt by default (same rules and data, about a third of the length); LAB_WRITER_PROMPT=full gives
@@ -146,8 +149,39 @@ async function labLength(brief, cap) {
   return t.median ? { ...t, urls: urls.length } : first;
 }
 
+// The sections the ranking pages use (their H2/H3 headings), read directly from the pages (not through the proxy):
+// first the pages the terms step read, then the US and India top results. Google redirect links are never opened.
+async function labCompetitorSections(brief) {
+  const pageUrls = (list) => (Array.isArray(list) ? list : []).map((r) => String(typeof r === 'string' ? r : r?.link || r?.url || '')).filter((u) => /^https?:\/\//.test(u));
+  const urls = [...new Set([
+    ...pageUrls(brief.surfer?.pages),
+    ...pageUrls(brief.serp?.results?.results?.organic).slice(0, 6),
+    ...pageUrls(brief.serpIndia?.results?.results?.organic).slice(0, 6),
+  ])].filter((u) => !OWN.test(u) && !SKIP.test(u) && !isEngineLink(u)).slice(0, 8);
+  const pages = await Promise.all(urls.map(async (url) => {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(12000), headers: { 'User-Agent': 'Mozilla/5.0 (compatible; USAIndiaCFO-SEO/1.0)' } });
+      if (!res.ok || !/text\/html/i.test(res.headers.get('content-type') || '')) return null;
+      return { url, headings: pageHeadings(await res.text()) };
+    } catch {
+      return null;
+    }
+  }));
+  const read = pages.filter((p) => p && p.headings.length >= 2);
+  return { text: competitorSections(read), pages: read.length };
+}
+
 export async function buildLabWriterPrompt(keyword, notes = '', { from = 'lab' } = {}) {
   const brief = await gatherLabBrief(keyword, { includeSurfer: true });
+  // A refresh of a live post: that post leaves the internal-link and "our pages" lists, and its current state goes in.
+  const refreshUrl = refreshUrlFrom(notes);
+  const refreshRow = refreshUrl ? dropRefreshTarget(brief, refreshUrl) : null;
+  const refreshBase = refreshUrl ? await refreshBlock(refreshUrl, refreshRow).catch(() => '') : '';
+  // The live post's sections, key points and FAQ as a "must keep" list, so the refresh does not depend on the writer
+  // opening the page (Test B: every draft lost a live section when it could not).
+  const mustKeep = refreshUrl ? await refreshMustKeep(refreshUrl) : null;
+  const refresh = [refreshBase, mustKeep?.text].filter(Boolean).join('\n');
+  const sectionsBlock = await labCompetitorSections(brief).catch(() => ({ text: '', pages: 0 }));
 
   // Keyword plan first, exactly as production: decide the plan from the research, then write to it.
   const keywordPlan = buildKeywordPlan(brief, keyword);
@@ -167,12 +201,14 @@ export async function buildLabWriterPrompt(keyword, notes = '', { from = 'lab' }
   const googleOk = (brief.serp?.results?.results?.organic || []).length || (brief.serpIndia?.results?.results?.organic || []).length;
   if (googleOk && !(brief.peopleAlsoAsk || []).length) brief.notes.push('paa: Google showed no People also ask');
   if (!length?.median) brief.notes.push('length: too few ranking pages could be read');
+  if (refreshUrl && !mustKeep?.text) brief.notes.push(`refresh unavailable: the live post could not be read (${mustKeep?.error || 'unknown'})`);
 
   // The same lines, in the same order, as production's userPrompt (lib/anthropic.ts).
   const prompt = [
     `Target keyword: "${keyword}"`,
     `SEARCH BUDGET: up to ${WRITER_SEARCHES()} web searches for the research.`,
     notes ? `Additional context from the content team: ${notes}` : '',
+    refresh,
     length?.median
       ? `LENGTH TARGET: ${length.min}-${length.max} words. The ${length.basedOn} pages ranking now that we could read use about ${length.median} words (median). Cover what they cover and what they miss, without padding.`
       : '',
@@ -181,6 +217,7 @@ export async function buildLabWriterPrompt(keyword, notes = '', { from = 'lab' }
       ? `FACTS REGISTER (already verified from official sources; reuse them with the same source link when relevant, and still check that each is current):\n${known.map((f) => `- ${f.claim} | ${f.source_url} | checked ${f.last_checked_at || f.created_at}`).join('\n')}`
       : '',
     planForPrompt(chosen),
+    sectionsBlock.text,
     FULL() ? formatBrief(brief) : formatLabBriefCompact(brief, chosen, aiOverviewSummary),
   ]
     .filter(Boolean)
@@ -209,6 +246,7 @@ export async function buildLabWriterPrompt(keyword, notes = '', { from = 'lab' }
     notes: brief.notes,
     // Where the Google India SERP came from when the live search could not run (the rank check's saved copy).
     serpIndiaSavedAt: brief.serpIndia?.savedAt || null,
+    serpSavedAt: brief.serp?.savedAt || null,
     summary: {
       secondaryKeywords: chosen.secondary?.length || 0,
       questions: chosen.questions?.length || 0,
@@ -220,6 +258,9 @@ export async function buildLabWriterPrompt(keyword, notes = '', { from = 'lab' }
       paa: brief.peopleAlsoAsk?.length || 0,
       surferTerms: brief.surfer?.terms?.length || 0,
       internalLinks: brief.internalLinks?.length || 0,
+      ownPages: brief.ownRankings?.length || 0,
+      liveSections: mustKeep?.sections || 0,
+      competitorPages: sectionsBlock.pages,
       promptChars: prompt.length,
       finalChars: finalPrompt.length,
     },

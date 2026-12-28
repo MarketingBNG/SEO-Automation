@@ -71,7 +71,11 @@ export async function GET() {
     // Terms of a keyword whose Google page 1 the rank check saved read that saved page (lib/openserp/terms.ts): no
     // search and no proxy data, so they are always fetched, whether or not the keyword's blog is due soon.
     const termsKeywords = [...new Set<string>([...due, ...kept, ...fill, ...haveSerp])];
-    return NextResponse.json({ keywords, termsKeywords, keptTerms: kept, haveSerp, notes, source: fromLab ? 'lab strategy' : 'approved strategy (no lab strategy yet)', period: s.period });
+    // Prompts the daily run builds ahead (lib/seolab/promptJob.ts): calendar blogs due within LAB_PROMPT_DAYS_AHEAD days
+    // (default 3), so their full data is collected while there is time to wait out a resting country.
+    const promptAhead = Math.max(0, Number(process.env.LAB_PROMPT_DAYS_AHEAD ?? 3)) * 86_400_000;
+    const promptKeywords = [...new Set<string>(upcoming.filter((b: any) => Number.isFinite(b.t) && b.t <= now + promptAhead).map((b: any) => b.kw))].filter((k) => keywords.includes(k));
+    return NextResponse.json({ keywords, termsKeywords, promptKeywords, keptTerms: kept, haveSerp, notes, source: fromLab ? 'lab strategy' : 'approved strategy (no lab strategy yet)', period: s.period });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }

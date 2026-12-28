@@ -9,7 +9,7 @@ import * as settings from '@/lib/settings';
 import prisma from '@/lib/prisma';
 import { goalBlock } from '@/lib/goal';
 import { getWriterPlaybook } from '@/lib/playbook';
-import { relevantTo, dropRepeats, insightLines } from '@/lib/promptHygiene';
+import { dropRepeats, insightLines, clientQuestionLines } from './promptHygiene';
 
 // from: 'lab' (default): the blog prompts take their keywords from the lab's own monthly strategy, so the strategy
 // block (focus, pillars, planned topics) is that plan's and the prompt and the keyword come from the same month.
@@ -25,7 +25,7 @@ export async function buildLabSystemPrompt({ from = 'lab', keyword = '' } = {}) 
   const skillReference = activeSkill
     ? `\n\nCONTENT WRITING SKILL (self-researched, refreshed every ~15 days from real
 high-engagement blogs and our own analytics) - apply these techniques on top of the house voice
-rules below, without ever compromising accuracy or the anti-filler rules:\n${activeSkill.skill_content}`
+rules below, without ever compromising accuracy or the anti-filler rules. Where this skill asks for a byline, author or reviewer block, photos, a TL;DR, a table of contents or analytics work, leave it out: the dashboard adds the byline and the rules win.\n${activeSkill.skill_content}`
     : '';
 
   const recentInsights = await prisma.client_insights.findMany({
@@ -34,7 +34,8 @@ rules below, without ever compromising accuracy or the anti-filler rules:\n${act
     orderBy: { id: 'desc' },
     take: keyword ? 60 : 5,
   });
-  const approvedInsights = keyword ? relevantTo(keyword, recentInsights, (i) => `${i.title || ''} ${i.overview || ''}`, 5) : recentInsights;
+  // Line by line: one meeting's insight lists 8-10 themes on different subjects, so only the lines on this topic go in.
+  const approvedInsights = keyword ? clientQuestionLines(keyword, recentInsights, 10) : recentInsights.map((i) => insightLines(i.overview || ''));
 
   const clientInsightReference = approvedInsights.length
     ? `\n\nREAL CLIENT QUESTIONS/CONTEXT: themes from recent client conversations (via Fireflies
@@ -45,7 +46,7 @@ article's topic - real questions people actually ask beat generic ones. Always w
 the rest of the article) in English, regardless of what language the original conversation was in.
 NEVER mention or imply any specific client's name, company, or identifying detail from these - use
 them only for the general question/pain point, never the individual case:\n` +
-      approvedInsights.map((i) => `- ${insightLines(i.overview)}`).join('\n')
+      approvedInsights.map((l) => `- ${l}`).join('\n')
     : '';
 
   let activeStrategy = null;
@@ -138,7 +139,7 @@ VOICE (USAIndiaCFO blog house style): ${voiceGuidelines}
 - FORMS AND ACRONYMS WHEN THEY MATTER: introduce each form, acronym or body (the AD bank, the EIN,
   Form FC) in the step where it changes what the reader must do, expanded and explained in plain words
   there; never list forms in the opening. Keep every section earning its place: open sections with the point, short
-  paragraphs, concrete numbers, decision tables, a records checklist before the closing call to action, and a
+  paragraphs, concrete numbers, decision tables, a records checklist only where the reader has records to gather, and a
   clear next step. Write like a senior practitioner talking to a founder, not like a textbook.
 - PRECISION: every "may apply", "it depends" or "subject to eligibility" names its condition and the
   next check in the same paragraph; every deadline says whose it is, which return and year, and how
@@ -186,7 +187,7 @@ ALSO REVIEWED (not blocking, but the reviewer sees each miss): the first 150 wor
 and tax year; a worked example with real numbers; tables have header cells and comparisons use a
 table; how-to steps use a numbered list; FAQ answers of about 40-60 words; sentences mostly under 35
 words; what the team checks across both countries for this reader (not a generic "Our take" box);
-a records checklist before the call to action. NEVER invent client experience: where a first-hand
+a records checklist only where the reader has records to gather. NEVER invent client experience: where a first-hand
 observation would help, write [PRACTITIONER NOTE NEEDED: what to add] and the team fills it in.
 India direct-tax content must reflect the Income-tax Act 2025 ("Tax Year", from 1 April 2026) unless
 it is about an earlier period.

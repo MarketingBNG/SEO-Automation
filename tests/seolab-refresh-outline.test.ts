@@ -1,0 +1,50 @@
+// SEO Lab, Test B (28 Dec 2026): a refresh prompt carries the live post's sections ("must keep"), the ranking pages'
+// headings, and coverage terms without filler words.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { outlineFromHtml, pageHeadings, competitorSections } from '../lib/seolab/refreshOutline';
+import { selectTerms } from '../lib/seolab/termSelect';
+
+// The shape of a published post on our site (theme furniture around the article), trimmed.
+const LIVE = `<html><body><nav><h2>Menu</h2></nav>
+<h2 class="sr-only">Search the site</h2>
+<article><h1>FBAR and FATCA Filing for NRIs: Deadlines and Penalties</h1>
+<p>An NRI who holds an NRE account is not automatically exempt.</p>
+<h2 id="a">FBAR: FinCEN Form 114</h2><p>Filing your FBAR is mandatory if the aggregate value exceeds $10,000 at any time. More text.</p>
+<h3>FBAR Deadline</h3><p>Due April 15.</p><h3>FBAR Penalties</h3><p>Up to $16,536 per report.</p>
+<div class="post-midcta"><p>Working through this?</p></div><h2 id="pfic">The PFIC Trap in Indian Mutual Funds</h2><p>NRIs who are US persons and invest in Indian mutual funds face a third filing obligation. Form 8621 is required every year.</p>
+<h2>Frequently Asked Questions</h2><h3>Do NRIs need to file FBAR?</h3><p>Only US persons.</p><h3>When is Form 8938 due?</h3><p>With the return.</p>
+</article>
+<div class="post-author">Written by Someone</div>
+<h2 class="post-related__h">Related insights</h2></body></html>`;
+
+test('refresh: every live section is kept with its first point and the forms it names; FAQ questions listed; furniture left out', () => {
+  const o = outlineFromHtml(LIVE);
+  assert.equal(o.title, 'FBAR and FATCA Filing for NRIs: Deadlines and Penalties');
+  assert.deepEqual(o.sections.map((s) => s.heading), ['FBAR: FinCEN Form 114 (with: FBAR Deadline; FBAR Penalties)', 'The PFIC Trap in Indian Mutual Funds']);
+  assert.match(o.sections[0].point, /^Filing your FBAR is mandatory .*\$10,000 at any time\.$/);
+  assert.ok(o.sections[1].items.includes('Form 8621'));
+  assert.ok(o.sections[1].items.includes('PFIC'));
+  assert.ok(o.sections[0].items.includes('$16,536'));
+  assert.deepEqual(o.faq, ['Do NRIs need to file FBAR?', 'When is Form 8938 due?']);
+});
+
+test('competitor sections: headings without nav or FAQ furniture; topics on 2+ pages are starred', () => {
+  const a = pageHeadings('<nav><h2>Services</h2></nav><h2>What is FBAR?</h2><h2>PFIC rules for Indian mutual funds</h2><h3>Table of contents</h3><h2>FAQs</h2>');
+  assert.deepEqual(a, ['What is FBAR?', 'PFIC rules for Indian mutual funds']);
+  const text = competitorSections([
+    { url: 'https://www.one.com/x', headings: a },
+    { url: 'https://two.com/y', headings: ['Indian mutual funds and PFIC reporting', 'Penalties'] },
+    { url: 'https://three.com/z', headings: [] },
+  ]);
+  assert.match(text, /of 2 pages/);
+  assert.match(text, /- one\.com: "What is FBAR\?"; "PFIC rules for Indian mutual funds"\*/);
+  assert.match(text, /- two\.com: "Indian mutual funds and PFIC reporting"\*; "Penalties"$/m);
+  assert.equal(competitorSections([]), '');
+});
+
+test('terms: filler words and disclaimer phrases never take a slot; a keyword word stays', () => {
+  const raw = ['goes', 'year', 'time', 'information not tax', 'not tax advice', 'fbar', 'form 8938', 'pfic', 'company'].map((term) => ({ term, pages: 3, avg: 2 }));
+  const kept = selectTerms(raw, { keyword: 'company registration', totalPages: 3 }).terms.map((t) => t.term).sort();
+  assert.deepEqual(kept, ['company', 'fbar', 'form 8938', 'pfic']);
+});
