@@ -11,6 +11,7 @@ import * as settings from '@/lib/settings';
 import prisma from '@/lib/prisma';
 import { goalBlock } from '@/lib/goal';
 import { dropRepeats, insightLines, clientQuestionLines } from './promptHygiene';
+import { onTopic } from './linkPick';
 
 const RULES = (maxWords) => `ACCURACY FIRST. Readers include CAs and CPAs who will spot a wrong number or a misquoted statute. Accuracy beats cleverness.
 
@@ -255,9 +256,10 @@ export function formatLabBriefCompact(brief, chosen, aiOverviewSummary) {
   const kw = (k) => `${k.keyword}${k.volume ? ` (${k.volume}${k.difficulty !== undefined ? `, KD ${k.difficulty}` : ''})` : ''}`;
   const L = ['RESEARCH BRIEF (real data from the SEO tools; shape intent, structure, FAQ and links with it; verify every fact yourself; never copy competitors). Items already in the KEYWORD PLAN are not repeated.'];
 
-  const related = (brief.keywordData?.related || []).slice(0, 15).filter((k) => fresh(k.keyword));
+  // On the keyword's topic only (lib/seolab/linkPick.ts onTopic): no misspellings or other words ("its" for "itin").
+  const related = (brief.keywordData?.related || []).slice(0, 15).filter((k) => fresh(k.keyword) && onTopic(brief.keyword || '', k.keyword));
   if (related.length) L.push(`Other related searches (SE Ranking, US; volume, difficulty): ${related.map(kw).join('; ')}`);
-  const questions = (brief.keywordData?.questions || []).slice(0, 12).filter((k) => fresh(k.keyword));
+  const questions = (brief.keywordData?.questions || []).slice(0, 12).filter((k) => fresh(k.keyword) && onTopic(brief.keyword || '', k.keyword));
   if (questions.length) L.push(`Other questions people search (SE Ranking; for question-style H2/H3s or the FAQ): ${questions.map(kw).join('; ')}`);
   const paa = (brief.peopleAlsoAsk || []).slice(0, 10).filter((q) => fresh(q.question));
   if (paa.length) L.push(`Other Google "People also ask" questions (FAQ uses the plan's first): ${paa.map((q) => `${q.question} (${q.markets.join(', ')})`).join('; ')}`);

@@ -302,7 +302,9 @@ export default function SeoLabTab() {
   // Google searches are spaced 45-120s apart, so this can take a few minutes per keyword.
   // The browser blocks clipboard writes this long after a click, so the result lands in the
   // row's Lab view with its own Copy button instead of being copied automatically.
-  async function fetchLabPrompt(kw: string) {
+  // again=true (Rebuild): the server starts a new job instead of returning the prompt it keeps for 30 hours. Only the
+  // first request carries it; the polls never do (each would start another job).
+  async function fetchLabPrompt(kw: string, again = false) {
     setLabBusy((s) => ({ ...s, [kw]: true }));
     toast(`Building the prompt for "${kw}" (can take a few minutes)…`);
     try {
@@ -310,7 +312,7 @@ export default function SeoLabTab() {
       const url = `/api/seolab/prompt?keyword=${encodeURIComponent(kw)}${n ? `&notes=${encodeURIComponent(n)}` : ''}`;
       // The prompt is built only from full data: while the server collects it (and waits out a resting country), it
       // answers { collecting: true, message } and the row shows that line; the page asks again every 20 s.
-      let res = await labFetch(url);
+      let res = await labFetch(again ? `${url}&again=1` : url);
       let lost = 0;
       while (res.status === 202 && res.body?.collecting) {
         const msg = String(res.body.message || 'Collecting the data for this prompt…');
@@ -331,6 +333,7 @@ export default function SeoLabTab() {
         s.lengthTarget ? `length ${s.lengthTarget.min}-${s.lengthTarget.max} (median ${s.lengthTarget.median})` : 'no length target',
         `${s.factsReused ?? 0} verified facts reused`,
         `CTA: ${s.cta?.service || '—'}`,
+        ...(json.builtAt ? [`built ${new Date(json.builtAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST`] : []),
       ].join(' · ')
         + (json.serpIndiaSavedAt ? ` · Google India SERP from the rank check saved ${new Date(json.serpIndiaSavedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} (live search not run)` : '')
         + (json.notes?.length ? ` · Unavailable: ${json.notes.join('; ')}` : '');
@@ -832,7 +835,7 @@ export default function SeoLabTab() {
                           </Button>
                         )}
                         {text && !busy && (
-                          <Button size="sm" variant="ghost" onClick={() => void fetchLabPrompt(p.keyword)}>
+                          <Button size="sm" variant="ghost" onClick={() => void fetchLabPrompt(p.keyword, true)}>
                             Rebuild
                           </Button>
                         )}

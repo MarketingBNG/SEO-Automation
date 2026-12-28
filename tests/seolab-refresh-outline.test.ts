@@ -37,7 +37,7 @@ test('competitor sections: headings without nav or FAQ furniture; topics on 2+ p
     { url: 'https://two.com/y', headings: ['Indian mutual funds and PFIC reporting', 'Penalties'] },
     { url: 'https://three.com/z', headings: [] },
   ]);
-  assert.match(text, /of 2 pages/);
+  assert.match(text, /of 2 sites/);
   assert.match(text, /- one\.com: "What is FBAR\?"; "PFIC rules for Indian mutual funds"\*/);
   assert.match(text, /- two\.com: "Indian mutual funds and PFIC reporting"\*; "Penalties"$/m);
   assert.equal(competitorSections([]), '');
@@ -70,4 +70,22 @@ test('terms: more filler words from the EIN prompt are dropped', () => {
   const raw = ['must', 'assigned', 'purposes', 'entities', 'address', 'tax', 'form ss-4', 'responsible party', 'ein'].map((term) => ({ term, pages: 3, avg: 2 }));
   const kept = selectTerms(raw, { keyword: 'irs ein application', totalPages: 3 }).terms.map((t) => t.term).sort();
   assert.deepEqual(kept, ['ein', 'form ss-4', 'responsible party']);
+});
+
+test('general fixes (28 Dec): widgets, site menus, state lists, glued terms and off-topic searches stay out', async () => {
+  const o = outlineFromHtml(`<h1>ITIN services</h1><h2>What is an ITIN?</h2><p>An ITIN is issued by the IRS.</p>
+<h2>From our Insights</h2><ul><li><a href="/a">ITIN guide</a></li><li><a href="/b">EIN guide</a></li></ul>
+<h2>Schedule a call</h2><p>Let us discuss your requirements.</p>
+<h2>Latest reading</h2><p><a href="/x">One long linked title here</a> <a href="/y">Another long linked title</a></p>`);
+  assert.deepEqual(o.sections.map((s) => s.heading), ['What is an ITIN?']);
+  const irsPage = (extra: string) => `<header><h2>File</h2></header><h2>Refunds</h2><main><h2>Apply in person</h2>${extra}<h2>Alabama</h2><h2>District of Columbia</h2><h3>FBAR</h3></main>`;
+  assert.deepEqual(pageHeadings(irsPage('<h2>Supporting documents list</h2>')), ['Apply in person', 'Supporting documents list', 'FBAR']);
+  const text = competitorSections([
+    { url: 'https://www.irs.gov/a', headings: ['Credits & Deductions', 'Apply by mail'] },
+    { url: 'https://www.irs.gov/b', headings: ['Credits & Deductions', 'Compare options in person'] },
+  ]);
+  assert.doesNotMatch(text, /Credits & Deductions/);
+  assert.match(text, /of 1 site /);
+  const { onTopic } = await import('../lib/seolab/linkPick');
+  assert.deepEqual(['its', 'its number', 'itn number', 'etin', 'itin number', 'irs itin'].filter((k) => onTopic('itin services', k)), ['itin number', 'irs itin']);
 });

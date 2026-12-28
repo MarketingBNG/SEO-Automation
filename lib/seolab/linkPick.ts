@@ -47,3 +47,9 @@ export function pickLinkCandidates(keyword: string, posts: { title: string; url:
   }
   return out.sort((x, y) => y.score - x.score).slice(0, limit);
 }
+
+/** A search or question on the keyword's topic, by the same rule as a link candidate: SE Ranking's related list for
+ *  "itin services" also had "its" (90,500), "itn number", "it number" and "etin" (SEO Lab, 28 Dec 2026). */
+export function onTopic(keyword: string, text: string): boolean {
+  return pickLinkCandidates(keyword, [{ title: text, url: 'x' }], 1).length > 0;
+}

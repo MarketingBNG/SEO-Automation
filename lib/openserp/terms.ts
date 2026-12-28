@@ -10,16 +10,26 @@ export function tokens(text: string): string[] {
   return text.toLowerCase().replace(/\[[^\]]*\]\([^)]*\)/g, ' ').replace(/https?:\/\/\S+/g, ' ').replace(/[^a-z0-9'\s-]/g, ' ').split(/\s+/).map((w) => w.replace(/^['-]+|['-]+$/g, '')).filter(Boolean);
 }
 
-// Counts 1-3 word phrases per page (a phrase never starts or ends on a stop word).
+// Where a phrase must stop: a table cell (markdown "|"), a line, a bullet, a sentence end, a dash used as a pause.
+// Without these, a table row "| Fee-based | Yes | Yes |" gave the term "fee-based yes yes" and two sentences glued
+// into "certificates these must" (SEO Lab ITIN prompt, 28 Dec 2026).
+const SEGMENT = /[|•·\n\r\t]+|[.!?;:](?=\s|$)|\s[-\u2013\u2014]\s/;
+export const segments = (text: string): string[] => String(text || '').split(SEGMENT).filter((x) => x && x.trim());
+
+// Counts 1-3 word phrases per page (a phrase never starts or ends on a stop word, never crosses a segment, and never
+// repeats a word: "yes yes").
 export function countTerms(text: string): Map<string, number> {
-  const w = tokens(text);
   const out = new Map<string, number>();
-  for (let n = 1; n <= 3; n++) {
-    for (let i = 0; i + n <= w.length; i++) {
-      const g = w.slice(i, i + n);
-      if (STOP.has(g[0]) || STOP.has(g[n - 1]) || g.some((x) => x.length < 2 || /^\d+$/.test(x))) continue;
-      const k = g.join(' ');
-      out.set(k, (out.get(k) || 0) + 1);
+  for (const seg of segments(text)) {
+    const w = tokens(seg);
+    for (let n = 1; n <= 3; n++) {
+      for (let i = 0; i + n <= w.length; i++) {
+        const g = w.slice(i, i + n);
+        if (STOP.has(g[0]) || STOP.has(g[n - 1]) || g.some((x) => x.length < 2 || /^\d+$/.test(x))) continue;
+        if (new Set(g).size < g.length) continue;
+        const k = g.join(' ');
+        out.set(k, (out.get(k) || 0) + 1);
+      }
     }
   }
   return out;
@@ -62,6 +72,8 @@ export function htmlToText(html: string): string {
     .replace(/<style[\s\S]*?<\/style\s*>/gi, ' ')
     .replace(/<noscript[\s\S]*?<\/noscript\s*>/gi, ' ')
     .replace(/<(nav|header|footer|aside|form)\b[\s\S]*?<\/\1\s*>/gi, ' ')
+    // Block tags end a line, so a phrase never runs from one cell, item or paragraph into the next (countTerms).
+    .replace(/<\/?(p|div|li|ul|ol|tr|td|th|table|caption|h[1-6]|br|section|article|dt|dd|blockquote)\b[^>]*>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;|&#160;/gi, ' ')
     .replace(/&#39;|&#x27;|&apos;|&#8216;|&#8217;|&lsquo;|&rsquo;/gi, "'")
@@ -72,7 +84,8 @@ export function htmlToText(html: string): string {
     .replace(/&#x([0-9a-f]{1,6});/gi, (_, h) => cp(parseInt(h, 16)))
     .replace(/&#(\d{1,7});/g, (_, d) => cp(Number(d)))
     .replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&amp;/gi, '&')
-    .replace(/\s+/g, ' ')
+    .replace(/[ \t\f\v\r]+/g, ' ')
+    .replace(/ *\n[\s]*/g, '\n')
     .trim();
 }
 
@@ -194,7 +207,8 @@ const MEDIA_HOST = /(^|\.)(google|bing|duckduckgo|youtube|pinterest|facebook|ins
 // Terms change slowly (they come from competitors' pages), so a keyword's terms are kept for 30 days
 // (LAB_TERMS_CACHE_DAYS). Within that time asking again costs no search and no proxy data.
 const termsCacheHours = () => Math.max(1, Number(process.env.LAB_TERMS_CACHE_DAYS) || 30) * 24;
-const termsCacheKey = (keyword: string, region: string, n: number) => ({ terms: keyword.toLowerCase().trim(), region, n });
+// v2 (28 Dec 2026): terms built before phrases stopped at cells, lines and sentence ends are not reused.
+const termsCacheKey = (keyword: string, region: string, n: number) => ({ terms: keyword.toLowerCase().trim(), region, n, v: 2 });
 // True when the keyword's terms are still kept (fetched within the last 30 days): asking costs nothing.
 // Terms built from another engine's results (Google refused that day) are kept 1 day, not 30: the next day's
 // Google page 1 (what the rank check reads) replaces them.
