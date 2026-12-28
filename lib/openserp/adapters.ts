@@ -21,7 +21,13 @@ export async function liveSearch({ q, loc = 'India' }: { q: string; domain?: str
   if (r.error || r.unrelated || !r.results.length) r = await searchFirst(q, { ...opts, fresh: true }, ['google']);
   if (r.error || r.unrelated || !r.results.length) throw new Error(r.error || (r.unrelated ? 'Google answered for a different query' : 'Google gave no results'));
   const f = r.features || [];
+  // A page saved before the client split them off still carries People-also-ask answers as rows with a negative rank.
+  const rowPaa = r.results.filter((x) => x.rank < 0 && x.title);
+  const pages = r.results.filter((x) => !(x.rank < 0));
   const ai = of(f, 'ai_summary')[0];
+  const aiClean = ai ? cleanAiOverview(ai.text || '') : null;
+  // Google's own links in the overview ("Learn more" to support.google.com, AI Mode) are not sources it cites.
+  const aiLinks = (ai?.links || []).filter((l) => l.url && !isGoogleHost(l.url));
   // Google's answer box ("Featured snippet from the web"), in SerpHouse's featured_snippet shape (the
   // strategy's serpFeatureCounts reads .link); its link is unwrapped from Google's /url?q= redirect.
   const fsf = of(f, 'featured_snippet')[0];
@@ -30,23 +36,55 @@ export async function liveSearch({ q, loc = 'India' }: { q: string; domain?: str
   const fsLink = fsOpen && !isEngineLink(fsOpen) ? fsOpen : ''; // an unresolved Google redirect tells us nothing
   const featured_snippet = fsf ? { title: fsf.links?.[0]?.title || '', snippet: fsf.text || (fsf.items || []).map((i) => i.title || i.text || '').join('; '), link: fsLink, url: fsLink, list: (fsf.items || []).map((i) => i.title || i.text || '') } : null;
   // Google's own People Also Ask and related searches only, as SERPHouse gives them: no stand-ins.
-  const paa = of(f, 'people_also_ask', 'related_questions').flatMap((x) => (x.items || []).map((i) => ({ question: (i.title || '').trim(), answer: i.text || '', link: i.link as string | undefined }))).filter((p) => p.question);
+  const featurePaa = of(f, 'people_also_ask', 'related_questions').flatMap((x) => (x.items || []).map((i) => ({ question: (i.title || '').trim(), answer: i.text || '', link: i.link as string | undefined }))).filter((p) => p.question);
+  const paa = featurePaa.length ? featurePaa : rowPaa.map((x) => ({ question: x.title.trim(), answer: x.snippet || '', link: x.url || undefined }));
   const related = of(f, 'related_searches').flatMap((x) => (x.items || []).map((i) => (i.title || i.text || '').trim())).filter(Boolean);
   return {
     results: {
       results: {
         // An unresolved engine redirect (google.co.in/goto?url=...) is no use to the writer and must not be opened from
         // this network: the bare domain stands in (no https://, so lib/topLength.ts does not fetch it as a page).
-        organic: r.results.map((x) => { const link = isEngineLink(x.url) && x.domain ? x.domain : x.url; return { position: x.rank, title: x.title, link, url: link, snippet: x.snippet, domain: x.domain }; }),
+        organic: pages.map((x) => { const link = isEngineLink(x.url) && x.domain ? x.domain : x.url; return { position: x.rank, title: x.title, link, url: link, snippet: x.snippet, domain: x.domain }; }),
         people_also_ask: paa,
         ...(featured_snippet ? { featured_snippet } : {}),
         related_searches: related.map((query) => ({ query })),
         // SerpHouse's own name and shape, which lib/researchBrief.ts formatBrief and lib/blogKeywords.ts read.
         related_search: related.map((title) => ({ title })),
-        ai_overview: ai ? { contents: [{ snippet: ai.text || '' }, ...(ai.items || []).length ? [{ snippet: '', list: (ai.items || []).map((i) => ({ title: i.title || '', snippet: i.text || '' })) }] : []], references: (ai.links || []).map((l) => ({ link: l.url, title: l.title })) } : undefined,
+        // The overview text without the page chrome the clone picks up (feedback buttons, "AI responses may include
+        // mistakes", the sources panel) and without the source chips ("IRS (.gov)+2"); the chips' site names are kept as
+        // references with no link (sources), next to the real links it cites.
+        ai_overview: ai && aiClean?.text ? { contents: [{ snippet: aiClean.text }, ...(ai.items || []).length ? [{ snippet: '', list: (ai.items || []).map((i) => ({ title: i.title || '', snippet: cleanAiOverview(i.text || '').text })) }] : []], references: [...aiLinks.map((l) => ({ link: l.url, title: l.title })), ...aiClean.sources.map((title) => ({ link: '', title }))] } : undefined,
       },
     },
   };
+}
+
+const isGoogleHost = (u: string) => /(^|\.)(google\.[a-z.]{2,6}|googleusercontent\.com|gstatic\.com|youtube\.com)$/i.test(hostOf(unwrapRedirect(u)) || '');
+
+// Where the readable overview ends: the feedback row, the disclaimer and the sources panel that follow it.
+const OVERVIEW_END = /AI responses may include mistakes|Learn more\s*Copied|Copied to clipboard|Failed to copy|Good response\s*Bad response|About this response|Show all\s*Show less|Dive deeper in AI Mode|A copy of this chat|Thanks for letting us know|Share a few details|For (legal|financial|medical) advice, consult/i;
+// A source chip: a site name, maybe with a short label in brackets, then "+N" (more sources), often printed twice.
+const CHIP = /([A-Z][\w&'.-]*(?:\s+(?:of|for|and|the|[A-Z][\w&'.-]*)){0,6}(?:\s*\([^()]{1,24}\))?)\+\d+/g;
+
+/** Google's AI Overview text as the clone reads it, cleaned: cut where the overview ends, source chips removed
+ *  (their site names returned as sources), doubled words ("EntityCheckEntityCheck") and stray spacing fixed. */
+export function cleanAiOverview(raw: string): { text: string; sources: string[] } {
+  let t = String(raw || '').replace(/^\s*AI (Overview|Mode replied:?)\s*/i, '').replace(/\[Highlight (start|end)\]\s*/gi, '');
+  const end = t.search(OVERVIEW_END);
+  if (end >= 0) t = t.slice(0, end);
+  const sources: string[] = [];
+  t = t.replace(CHIP, (_m, name: string) => {
+    const n = name.replace(/\s+/g, ' ').trim();
+    if (n.length >= 2 && !sources.includes(n)) sources.push(n);
+    return ' ';
+  });
+  t = t.replace(/\b([A-Z][A-Za-z]{2,})\1\b/g, '$1') // EntityCheckEntityCheck
+    .replace(/([a-z0-9)])\.([A-Z])/g, '$1. $2') // "returns.Operations" -> "returns. Operations"
+    .replace(/([a-z]{3,})([A-Z][a-z]{2,})/g, '$1 $2') // "employeesOperate" -> "employees Operate" (not YouTube, McKenzie)
+    .replace(/\s+([.,;:])/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return { text: t, sources: sources.slice(0, 10) };
 }
 
 // The bare host of a URL or domain string, with redirect wrappers resolved and www./m./amp./mobile. stripped,

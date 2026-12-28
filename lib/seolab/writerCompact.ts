@@ -10,6 +10,7 @@
 import * as settings from '@/lib/settings';
 import prisma from '@/lib/prisma';
 import { goalBlock } from '@/lib/goal';
+import { relevantTo, dropRepeats, insightLines } from '@/lib/promptHygiene';
 
 const RULES = (maxWords) => `ACCURACY FIRST. Readers include CAs and CPAs who will spot a wrong number or a misquoted statute. Accuracy beats cleverness.
 
@@ -53,11 +54,11 @@ KEYWORDS
 - Never write to a density target. Never repeat the exact primary phrase in two consecutive sentences, more than twice in a paragraph, or in more than half the H2s. Use synonyms, full names and natural variants (e.g. "FinCEN Form 114" for FBAR). No keyword the article does not address, no lists of places.
 
 STRUCTURE (in this order)
-1 Opening, first two paragraphs together under ~110 words, short sentences (~15 words): a situation the reader recognises, then the full answer (rule, number/form/deadline, jurisdiction, tax year, governing law and period). No definition, history or canned hook.
-2 One running example, labelled "Example" if hypothetical, introduced in the opening and carried through the related sections (same person, amounts, dates), verified figures only.
+1 Opening, first two paragraphs together under ~110 words, short sentences (~15 words): paragraph 1 is a situation the reader recognises and the first question they actually have in it (often the decision, in business terms: funding, who signs, what to file); paragraph 2 opens with the direct answer (rule, number/form/deadline) and the order of steps. Country, governing law and period in the opening or straight after the first section. No definition, history, list of forms or canned hook.
+2 Decisions in business terms first: where the reader chooses (owner, entity, state, file or not), give the business reasons for each option first (ideally a table: option, when to consider it, what to check first), then the law behind it (act, rule, section, limits).
 3 Optional key takeaways: 3-5 complete factual sentences with numbers and years.
-4 H2 sections: each opens with a 40-55 word standalone answer naming its subject, jurisdiction and year (never starts with This/It/These/They/As mentioned), ~120-180 words, an H3 before 300 words. Question headings only where they match a real query and for at most half the non-FAQ H2s; others are descriptive statements (e.g. "FBAR filing threshold: USD 10,000 aggregate"). No "Overview", "Introduction", "Conclusion".
-5 "Illustrative example" with realistic INR/USD figures: state tax year, residency, entity and the exchange-rate basis the law requires (Treasury rate for US forms, SBI TT buying rate where Indian rules say so); show steps and the answer; never a client outcome or claimed saving.
+4 H2 sections: each opens with a 40-55 word standalone answer naming its subject, jurisdiction and year (never starts with This/It/These/They/As mentioned), ~120-180 words, an H3 before 300 words. Each H2 reads as the reader's question at that point, in their words, in the order the questions arise: a real question ("Who should own the US company?") or a choice form ("Delaware or Wyoming: choosing the state of formation"); never a topic label. No "Overview", "Introduction", "Conclusion".
+5 "Illustrative example" in the section whose rule it makes clear (never forced into the opening or carried through every section), with realistic INR/USD figures: state tax year, residency, entity and the exchange-rate basis the law requires (Treasury rate for US forms, SBI TT buying rate where Indian rules say so); show steps and the answer; never a client outcome or claimed saving.
 6 At least one HTML table (<th> headers, short cells, "as of / tax year" label, source line), ideally a decision table ("Which deadline applies to me?").
 7 Numbered <ol> of 3-8 steps for procedures, each starting with a verb, saying which country.
 8 What the USAIndiaCFO team checks across both countries for this reader and why (e.g. "we match the Form 16 salary to the US return month by month"). First-hand observations only from the brief's client questions; otherwise [PRACTITIONER NOTE NEEDED: what to add]. No "Our take" boxes, service lists or outcome promises.
@@ -66,7 +67,7 @@ STRUCTURE (in this order)
 11 Records checklist: numbered records to pull and checks to make, each findable.
 12 FAQ: <h2>Frequently Asked Questions</h2> near the end, 2-4 <h3> questions.
 13 Disclaimer: "This article is general information, not tax, legal or financial advice for your situation. Rules are stated as of <date>. Consult a qualified professional in each country before acting."
-14 Call to action (after the checklist or conclusion, may follow the disclaimer): use the request's CALL TO ACTION service and its link exactly, on descriptive anchor text. Name the service, what the team will review and what to have ready. One or two sentences; no "free", hype, urgency or expired deadline. At most one extra in-section CTA (same link) for a distinct high-intent problem (several missed filings, a notice). Body links to service pages are plain links, not CTAs.
+14 Calls to action where the reader decides: with a main decision, the primary CTA goes straight after the section that compares the options, under a short heading in the reader's words ("Deciding who should own the US entity?"): who the call is for, the 2-3 things to bring, what the team will discuss; then a short closing CTA at the end (may follow the disclaimer) saying what to have ready. With no single decision point, one CTA after the checklist or conclusion. Use the request's CALL TO ACTION service and its link exactly, on descriptive anchor text; at most two CTAs, both that link; no "free", hype, urgency or expired deadline. Body links to service pages are plain links, not CTAs.
 
 FAQ
 - At least 3 from People Also Ask when 3 relevant ones exist; then client questions, Search Console, SE Ranking questions, autocomplete, related searches. Drop any without the topic's core entity. Keep Google's wording (fix grammar only, keep every entity). Never repeat an H2; never invent a question.
@@ -81,7 +82,7 @@ TITLE, META, SLUG
 GEO AND SXO
 - Every H2 stands alone; jurisdiction, tax year and key qualification in the same passage as the answer, so it stays true when quoted.
 - At least 3 genuine sourced figures, each linked in its sentence; never round beyond the source. Quote statute or IRS wording where it helps, attributed. Quote a named USAIndiaCFO expert only if the brief supplies the words.
-- Expand every acronym on first use (e.g. "Place of Effective Management (POEM)"); write "USAIndiaCFO". At least one piece of firm-only value (anonymised recurring client question, worked example, decision table, judgment on an ambiguous rule). Answer the next follow-up questions; no artificial micro-sections.
+- Introduce each form, acronym or body (AD bank, EIN, Form FC) in the step where it changes what the reader must do, explained in plain words there, never listed in the opening. Expand every acronym on first use (e.g. "Place of Effective Management (POEM)"); write "USAIndiaCFO". At least one piece of firm-only value (anonymised recurring client question, worked example, decision table, judgment on an ambiguous rule). Answer the next follow-up questions; no artificial micro-sections.
 - Format follows the search: deadline/threshold search gets the number up front plus a table; how-to gets steps; comparison gets a table near the top; "do I need to" gets a decision table. Short paragraphs (3-4 sentences), one idea each, bold one or two key terms per section, explain a legal term in plain words the first time. Do not write a table of contents (the site builds it from the H2s).
 
 CONDUCT AND CREDENTIALS (ICAI Code, Circular 230, state CPA rules)
@@ -111,7 +112,7 @@ DASHBOARD RULES
 - Placeholders [PRACTITIONER NOTE NEEDED: ...] and [VISUAL SUGGESTION: ...] are allowed (publishing waits until the reviewer replaces them). Never write notes to us in the article ("Here is your...", "CTA section", "Meta description:", "I hope this helps").
 - Facts go only in ===FACTS===; FAQ sources (each question with source and market, e.g. "paa, US") as bullets at the end of ===RESEARCH_NOTES===.
 
-CHECK BEFORE OUTPUT (the dashboard checks these and sends the draft back on a miss): every hard claim verified and in ===FACTS===; period, regime and jurisdiction on every figure, correct Act, no Form 48 for FY 2025-26; none of the known traps; keyword placements as planned, no stuffing; title 50-60 and meta 120-156 characters; opening answers in two paragraphs with country and tax year in the first 150 words; standalone H2 openings; one running example, a worked example, a <th> table, numbered steps, the team-check note, a records checklist before the CTA; FAQ of 2-4 real questions with 40-60 word answers; 2+ primary-source links and 3-8 internal links; disclaimer and one CTA with the request's link; zero em dashes, banned words, leftover [VERIFY]; no promotional claims; within the word cap; every rule stated in full. Re-read as the reader: can they tell which case is theirs, what records to pull and what to do next?`;
+CHECK BEFORE OUTPUT (the dashboard checks these and sends the draft back on a miss): every hard claim verified and in ===FACTS===; period, regime and jurisdiction on every figure, correct Act, no Form 48 for FY 2025-26; none of the known traps; keyword placements as planned, no stuffing; title 50-60 and meta 120-156 characters; opening gives the situation and the reader's first question, then the direct answer, with country and period before the second H2; headings read as the reader's questions; choices in business terms before the law; forms and acronyms introduced where the reader acts; standalone H2 openings; a worked example where it makes a rule clear, a <th> table, numbered steps, the team-check note, a records checklist before the closing CTA; FAQ of 2-4 real questions with 40-60 word answers; 2+ primary-source links and 3-8 internal links; disclaimer, and the CTA after the main decision section plus a short closing one (or one after the checklist), with the request's link; zero em dashes, banned words, leftover [VERIFY]; no promotional claims; within the word cap; every rule stated in full. Re-read as the reader: can they tell which case is theirs, what records to pull and what to do next?`;
 
 const OUTPUT = `OUTPUT: plain text in EXACTLY this format, nothing before or after:
 ===TITLE===
@@ -131,11 +132,13 @@ No findable source: still list it with "NONE - could not verify" as source name/
 <a LinkedIn post for the firm's page: a specific first line, 3-5 short lines with the key takeaway and one real number from the article, then "Read the full guide:" and the words LINK HERE. 120-200 words, at most 3 hashtags, no emojis, no em dashes>
 ===END===`;
 
-export async function buildLabCompactSystemPrompt({ from = 'lab' } = {}) {
+export async function buildLabCompactSystemPrompt({ from = 'lab', keyword = '' } = {}) {
   const maxWords = (await settings.get('max_words')) || 1600;
   const voice = String((await settings.get('voice_guidelines')) || '').trim();
   const activeSkill = await prisma.writing_skills.findFirst({ where: { status: 'active' }, orderBy: { id: 'desc' } });
-  const insights = await prisma.client_insights.findMany({ where: { status: 'approved' }, select: { overview: true }, orderBy: { id: 'desc' }, take: 5 });
+  // Only client questions that fit the keyword (as production's buildSystemPrompt(keyword)).
+  const recent = await prisma.client_insights.findMany({ where: { status: 'approved' }, select: { title: true, overview: true }, orderBy: { id: 'desc' }, take: keyword ? 60 : 5 });
+  const insights = keyword ? relevantTo(keyword, recent, (i) => `${i.title || ''} ${i.overview || ''}`, 5) : recent;
 
   let period = '';
   let plan = null;
@@ -148,8 +151,9 @@ export async function buildLabCompactSystemPrompt({ from = 'lab' } = {}) {
     const s = await prisma.seo_strategies.findFirst({ where: { status: 'approved', plan_json: { not: null } }, orderBy: { id: 'desc' } });
     if (s?.plan_json) { period = s.period; plan = JSON.parse(s.plan_json); }
   }
-  const lessons = String((await settings.get('writer_lessons')) || '').trim();
-  const memory = await import('./memoryRead').then((m) => m.recallReadOnly('writer', { also: ['fact-check'], limit: 25, kinds: ['mistake', 'preference', 'lesson', 'fact'] })).catch(() => '');
+  const lessons = dropRepeats(String((await settings.get('writer_lessons')) || '').trim());
+  // Memory lines that repeat a lesson (or an earlier memory line) are left out, as in production.
+  const memory = dropRepeats(await import('./memoryRead').then((m) => m.recallReadOnly('writer', { also: ['fact-check'], limit: 25, kinds: ['mistake', 'preference', 'lesson', 'fact'] })).catch(() => ''), lessons);
 
   // The strategy block, without the empty lines production prints when a field is not set.
   let strategy = '';
@@ -173,7 +177,7 @@ export async function buildLabCompactSystemPrompt({ from = 'lab' } = {}) {
     lessons ? `LESSONS LEARNED (reviewers' rejections, held blogs, fact-check corrections, post performance; follow them):\n${lessons}` : '',
     memory || '',
     activeSkill ? `CONTENT WRITING SKILL (refreshed every ~15 days from high-engagement blogs and our analytics; apply on top of the rules above, never at the cost of accuracy):\n${activeSkill.skill_content}` : '',
-    insights.length ? `REAL CLIENT QUESTIONS (approved themes from client meetings; use for angles, examples and FAQ questions when relevant; in English; never name or identify a client):\n${insights.map((i) => `- ${i.overview}`).join('\n')}` : '',
+    insights.length ? `REAL CLIENT QUESTIONS (approved themes from client meetings; use for angles, examples and FAQ questions when relevant; in English; never name or identify a client):\n${insights.map((i) => `- ${insightLines(i.overview)}`).join('\n')}` : '',
     strategy,
     OUTPUT,
   ].filter(Boolean).join('\n\n');
@@ -205,8 +209,33 @@ const short = (note) => {
   if (/^keywordData/i.test(n)) return 'SE Ranking keyword research';
   if (/^tracked/i.test(n)) return 'SE Ranking tracked keywords';
   if (/^surfer/i.test(n)) return 'coverage terms';
+  if (/^paa:/i.test(n)) return 'Google "People also ask" (Google showed none for this search this run)';
+  if (/^length:/i.test(n)) return 'length target (too few ranking pages could be read)';
   return n.split(':')[0];
 };
+
+// Text cut at the last full sentence that fits, so the overview never stops mid-sentence ("limit 1 per").
+export function upToSentence(text, max) {
+  const t = String(text || '');
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max);
+  const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('.\n'), cut.lastIndexOf('? '), cut.lastIndexOf('! '));
+  return end > max * 0.5 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, '') + '...';
+}
+
+// The AI Overview with the sites it really cites: its links (Google's own links left out) plus the site names on its
+// source chips ("IRS (.gov)", "Investopedia"), which the adapter keeps as references without a link.
+export function overviewOf(brief, aiOverviewSummary) {
+  const serp = aiOverviewSummary(brief.serp) ? brief.serp : brief.serpIndia;
+  const ov = aiOverviewSummary(serp);
+  if (!ov) return null;
+  const refs = serp?.results?.results?.ai_overview?.references || [];
+  const google = /(^|\.)(google\.[a-z.]{2,6}|gstatic\.com|googleusercontent\.com)$/i;
+  const hosts = ov.cited.filter((h) => !google.test(h));
+  const names = refs.filter((r) => !r.link && r.title).map((r) => String(r.title).trim());
+  const cited = [...new Set([...hosts, ...names])];
+  return { points: ov.points, cited, citesUs: cited.some((h) => /usaindiacfo/i.test(h)) };
+}
 
 export function formatLabBriefCompact(brief, chosen, aiOverviewSummary) {
   const inPlan = new Set([
@@ -224,6 +253,8 @@ export function formatLabBriefCompact(brief, chosen, aiOverviewSummary) {
   if (questions.length) L.push(`Other questions people search (SE Ranking; for question-style H2/H3s or the FAQ): ${questions.map(kw).join('; ')}`);
   const paa = (brief.peopleAlsoAsk || []).slice(0, 10).filter((q) => fresh(q.question));
   if (paa.length) L.push(`Other Google "People also ask" questions (FAQ uses the plan's first): ${paa.map((q) => `${q.question} (${q.markets.join(', ')})`).join('; ')}`);
+  // No People also ask this run: say so, and where the FAQ questions come from instead, so they are never invented.
+  if (!(brief.peopleAlsoAsk || []).length) L.push('Google "People also ask": none came back for this search this run. Build the FAQ from the QUESTIONS in the keyword plan, then the SE Ranking questions, client questions and related searches above; if you see People also ask questions in your own search, you may use them. Never invent a question.');
 
   const us = brief.serp?.results?.results?.organic || [];
   const india = brief.serpIndia?.results?.results?.organic || [];
@@ -233,11 +264,17 @@ export function formatLabBriefCompact(brief, chosen, aiOverviewSummary) {
     const where = [us.length ? (ours(us) ? `#${ours(us).position} in the US (${ours(us).link})` : 'not in the US top results') : '', india.length ? (ours(india) ? `#${ours(india).position} in India (${ours(india).link})` : 'not in the India top results') : ''].filter(Boolean).join('; ');
     L.push(`Google top results (${us.length ? 'US' : 'India'}; match their intent and format, then beat them on accuracy and usefulness). usaindiacfo.com: ${where}.\n${main.slice(0, 8).map((r) => `#${r.position} ${String(r.title || '').replace(/\s+/g, ' ').trim()} (${r.link})`).join('\n')}`);
   }
+  // Google's answer box above the results (often the official source, e.g. irs.gov), which the list above does not count.
+  const fs = brief.serp?.results?.results?.featured_snippet || brief.serpIndia?.results?.results?.featured_snippet;
+  if (fs && (fs.title || fs.snippet)) {
+    const host = (() => { try { return new URL(fs.link).hostname.replace(/^www\./, ''); } catch { return ''; } })();
+    L.push(`Google's featured answer box (shown above the results${host ? `, from ${host}` : ''}; the answer to beat for the snippet): ${[fs.title, String(fs.snippet || '').replace(/\s+/g, ' ').trim().slice(0, 400)].filter(Boolean).join(': ')}`);
+  }
 
-  const ov = aiOverviewSummary(brief.serp) || aiOverviewSummary(brief.serpIndia);
+  const ov = overviewOf(brief, aiOverviewSummary);
   if (ov) {
-    const text = cleanOverviewText(ov.points.join(' ')).slice(0, 1500);
-    if (text) L.push(`Google AI Overview today (cover every useful point more accurately with primary sources, correct what is outdated, never copy its wording): ${text}${ov.cited.length ? ` Cites: ${ov.cited.slice(0, 8).join(', ')}; ${ov.cited.some((h) => h.endsWith('usaindiacfo.com')) ? 'already cites usaindiacfo.com' : 'not usaindiacfo.com yet'}.` : ''}`);
+    const text = upToSentence(cleanOverviewText(ov.points.join(' ')), 1500);
+    if (text) L.push(`Google AI Overview today (cover every useful point more accurately with primary sources, correct what is outdated, never copy its wording): ${text}${ov.cited.length ? ` Sources it cites: ${ov.cited.slice(0, 8).join(', ')}; ${ov.citesUs ? 'already cites usaindiacfo.com' : 'not usaindiacfo.com yet'}.` : ''}`);
   }
 
   const gRelated = [...new Set([...(brief.serp?.results?.results?.related_search || []), ...(brief.serpIndia?.results?.results?.related_search || [])].map((r) => String(r.title || '').trim()).filter(Boolean))].filter(fresh);

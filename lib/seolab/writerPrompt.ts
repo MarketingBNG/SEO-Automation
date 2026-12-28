@@ -6,10 +6,11 @@ import { gatherLabBrief } from './brief';
 import { formatBrief, aiOverviewSummary } from '@/lib/researchBrief';
 import { buildKeywordPlan } from '@/lib/blogKeywords';
 import { chooseKeywords, planForPrompt } from '@/lib/keywordPlanner';
-import { topResultsLength } from '@/lib/topLength';
+import { topResultsLength, visibleWords } from '@/lib/topLength';
+import { lengthTarget } from '@/lib/strategy/core';
 import { ctaFor, approvedFactsFor } from '@/lib/anthropic';
 import { buildLabSystemPrompt } from './writerSystem';
-import { buildLabCompactSystemPrompt, formatLabBriefCompact } from './writerCompact';
+import { buildLabCompactSystemPrompt, formatLabBriefCompact, overviewOf } from './writerCompact';
 
 // Short prompt by default (same rules and data, about a third of the length); LAB_WRITER_PROMPT=full gives
 // the word-for-word copy of production's writer instructions and brief.
@@ -79,7 +80,7 @@ function pillarSections(brief, chosen, keyword, length, cta, known) {
         .map((r) => decodeHtml(r.title)).filter(Boolean)
     ),
   ].slice(0, 10);
-  const overview = aiOverviewSummary(brief.serp) || aiOverviewSummary(brief.serpIndia);
+  const overview = overviewOf(brief, aiOverviewSummary);
   const head = headlineTerms([...organicUS.slice(0, 10), ...organicIN.slice(0, 10)], keyword, brief.surfer?.terms);
   return {
     headline: {
@@ -105,7 +106,7 @@ function pillarSections(brief, chosen, keyword, length, cta, known) {
       searched: (brief.keywordData?.questions || []).slice(0, 12).map((k) => ({ question: k.keyword, volume: k.volume ?? null })),
     },
     geo: {
-      overview: overview ? { points: overview.points, cited: overview.cited.slice(0, 8), citesUs: overview.cited.some((h) => String(h).endsWith('usaindiacfo.com')) } : null,
+      overview: overview ? { points: overview.points, cited: overview.cited.slice(0, 8), citesUs: overview.citesUs } : null,
       facts: known.map((f) => ({ claim: f.claim, source: f.source_url })),
     },
     sxo: {
@@ -117,6 +118,34 @@ function pillarSections(brief, chosen, keyword, length, cta, known) {
   };
 }
 
+// The length target from the pages ranking now. Google's links often come back wrapped (a redirect the lab never
+// opens), which leaves bare site names and too few readable pages; the pages the terms step already read (real
+// addresses) are measured as well, so a target can still be set. No search is made for it.
+const OWN = /usaindiacfo\.com/i;
+const SKIP = /(youtube|reddit|quora|facebook|linkedin|instagram|twitter|x)\.com|\.pdf($|\?)/i;
+async function labLength(brief, cap) {
+  const first = await topResultsLength(brief, cap).catch(() => null);
+  if (first?.median) return first;
+  const pageUrls = (list) => (Array.isArray(list) ? list : []).map((r) => String(typeof r === 'string' ? r : r?.link || r?.url || '')).filter((u) => /^https?:\/\//.test(u));
+  const urls = [...new Set([
+    ...pageUrls(brief.serp?.results?.results?.organic).slice(0, 5),
+    ...pageUrls(brief.serpIndia?.results?.results?.organic).slice(0, 5),
+    ...pageUrls(brief.surfer?.pages),
+  ])].filter((u) => !OWN.test(u) && !SKIP.test(u)).slice(0, 10);
+  if (!urls.length) return first;
+  const counts = (await Promise.all(urls.map(async (u) => {
+    try {
+      const res = await fetch(u, { signal: AbortSignal.timeout(12000), headers: { 'User-Agent': 'Mozilla/5.0 (compatible; USAIndiaCFO-SEO/1.0)' } });
+      if (!res.ok || !/text\/html/i.test(res.headers.get('content-type') || '')) return null;
+      return visibleWords(await res.text());
+    } catch {
+      return null;
+    }
+  }))).filter((n) => typeof n === 'number');
+  const t = lengthTarget(counts, cap);
+  return t.median ? { ...t, urls: urls.length } : first;
+}
+
 export async function buildLabWriterPrompt(keyword, notes = '', { from = 'lab' } = {}) {
   const brief = await gatherLabBrief(keyword, { includeSurfer: true });
 
@@ -125,12 +154,19 @@ export async function buildLabWriterPrompt(keyword, notes = '', { from = 'lab' }
   const chosen = chooseKeywords(keywordPlan, keyword);
 
   const maxWordsCap = parseInt(await settings.get('max_words'), 10) || 1600;
-  const measured = await topResultsLength(brief, maxWordsCap).catch(() => null);
+  const measured = await labLength(brief, maxWordsCap);
   const length = measured
     ? { ...measured, max: Math.min(measured.max, maxWordsCap), median: Math.min(measured.median, maxWordsCap), min: Math.min(measured.min, Math.round(maxWordsCap * 0.8)) }
     : null;
   const cta = await ctaFor(keyword, '', notes);
   const known = await approvedFactsFor(keyword).catch(() => []);
+
+  // Gaps the writer must know about, printed in the brief's "Unavailable this run" line (a source that failed is
+  // already there): Google gave no People also ask, or too few ranking pages could be read for a length target.
+  brief.notes = brief.notes || [];
+  const googleOk = (brief.serp?.results?.results?.organic || []).length || (brief.serpIndia?.results?.results?.organic || []).length;
+  if (googleOk && !(brief.peopleAlsoAsk || []).length) brief.notes.push('paa: Google showed no People also ask');
+  if (!length?.median) brief.notes.push('length: too few ranking pages could be read');
 
   // The same lines, in the same order, as production's userPrompt (lib/anthropic.ts).
   const prompt = [
@@ -152,9 +188,10 @@ export async function buildLabWriterPrompt(keyword, notes = '', { from = 'lab' }
 
   // One self-contained prompt for Claude.ai: the lab's copy of production's writer instructions (house
   // voice, SEO/AEO/GEO playbook, checks, output format) followed by this article's request.
-  const system = FULL() ? await buildLabSystemPrompt({ from }) : await buildLabCompactSystemPrompt({ from });
+  const system = FULL() ? await buildLabSystemPrompt({ from, keyword }) : await buildLabCompactSystemPrompt({ from, keyword });
   const finalPrompt = [
     `Write one complete blog article for USAIndiaCFO. Use web search for the research (turn web search on if it is off). PART 1 is your standing instructions as the USAIndiaCFO blog writer; PART 2 is the request for this article. Follow both and reply in EXACTLY the output format at the end of PART 1, with nothing before or after it.`,
+    `REPLY FORMAT: plain text in the ===TITLE=== ... ===END=== sections only, as one message. Do NOT make a web page, an artifact, a document, a styled preview or a canvas, and add no CSS, scripts, buttons or design: the article HTML goes inside ===CONTENT=== using only the tags listed there, and the dashboard reads the sections as they are.`,
     '===== PART 1: WRITER INSTRUCTIONS =====',
     system,
     '===== PART 2: THE REQUEST FOR THIS ARTICLE =====',

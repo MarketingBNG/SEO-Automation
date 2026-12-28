@@ -154,18 +154,27 @@ async function searchOnce(engine: Engine, text: string, o: SearchOpts = {}): Pro
           return { done: { engine, results: [], error: `OpenSerp ${engine} ${res.status}: ${message}` } };
         }
         // OpenSerp sends sponsored rows in the same list with ad:true / type:"ad". They are split off so they never count as an organic rank.
-        const all: SerpResult[] = (json.results || []).map((r: any, i: number) => ({
+        // People-also-ask answers come in the same list too (type "people_also_ask", negative rank): they are Google's
+        // questions, not ranking pages, so they go to the features as a People also ask block, never into the ranks.
+        const rows: any[] = json.results || [];
+        const isPaa = (r: any) => r.type === 'people_also_ask' || r.type === 'related_questions' || (typeof r.rank === 'number' && r.rank < 0);
+        const paaRows = rows.filter(isPaa).filter((r) => String(r.title || '').trim());
+        const all: SerpResult[] = rows.filter((r) => !isPaa(r)).map((r: any, i: number) => ({
           rank: r.rank ?? r.position?.organic ?? i + 1, engine, title: r.title || '', url: r.url || '', domain: r.domain || hostOf(r.url || r.display_url), snippet: r.snippet || r.description || '', extracted: r.extracted,
           ad: r.ad === true || r.type === 'ad',
         }));
         const results = all.filter((r) => !r.ad), ads = all.filter((r) => r.ad);
+        const serpFeatures = (json.serp_features || []) as Feature[];
+        if (paaRows.length && !serpFeatures.some((f) => (f.type === 'people_also_ask' || f.type === 'related_questions') && f.items?.length)) {
+          serpFeatures.push({ type: 'people_also_ask', title: 'People also ask', items: paaRows.map((r) => ({ title: String(r.title).trim(), text: r.description || r.snippet || '', link: r.url || undefined })) });
+        }
         // A later Google page with no results means Google has no more results for this query: not a block.
         if (!results.length && o.start) return { done: { engine, results: [], features: [], ads } };
         // An empty first page for a normal query usually means a silent block of this address.
         if (!results.length) return blockedTry(proxy, lane, 'empty page (probably blocked)');
         await reportOk(engine, lane);
         rememberSession(proxy, true);
-        const out: SerpResponse = { engine, results, features: (json.serp_features || []) as Feature[], ads };
+        const out: SerpResponse = { engine, results, features: serpFeatures, ads };
         if (isUnrelatedSerp(text, results)) { out.unrelated = true; return { done: out }; } // flagged, not cached
         // A short Google page (ads, bank or map boxes push organic results off it) is what Google shows for the
         // query, as SERPHouse would report it: kept and cached like any page. Marked incomplete and not cached, it

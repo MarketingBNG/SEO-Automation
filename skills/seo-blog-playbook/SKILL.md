@@ -167,30 +167,44 @@ Topic checklist: a US company for an Indian founder or Indian company. Verify ea
 2. H1: the same topic as the title. It may be longer and more descriptive.
 3. No byline, dates, SEO notes, source notes, reviewer names or refresh dates in the article body. The dashboard keeps these in its own fields and the website prints the byline.
 4. Opening (the first two paragraphs, together under about 110 words):
-   - Paragraph 1 starts with a situation the primary reader recognises, in one or two short sentences, built from the facts in section 0 (for this kind of topic: an Indian salary, a fixed deposit, a move back to India, a first payment into a US LLC). Then it starts the answer.
-   - By the end of paragraph 2 the headline question is fully answered: the rule, the key number, form or deadline, the jurisdiction and the tax year.
-   - Never open with a generic line, a definition the reader did not ask for, or a canned hook ("In today's...", "Imagine...", "Are you wondering...").
-5. Scope: in the same two paragraphs, state the jurisdiction(s), governing law and period, for example "US federal rules for tax year 2026" or "India, Income-tax Act, 2025, tax year 2026-27".
-5a. The running example: introduce one example in the opening (labelled "Example" if it is hypothetical) and carry the same person, amounts and dates through the related sections, so the reader sees how the same income or asset is treated on each side (US side, India side, the credit, the reporting). Use a real case study only when its facts are sourced and approved for use in the brief.
+   - Paragraph 1 starts with a situation the primary reader recognises, in one or two short sentences, built from the facts in section 0 (for this kind of topic: an Indian salary, a fixed deposit, a move back to India, a US customer who asks for a US entity). Then it asks the first question that reader actually has in that situation, in plain words, often the decision itself ("who should own the new business: you personally or your Indian company?"), and says in business terms why it matters to them (how they fund it, who signs contracts, what they must file).
+   - Paragraph 2 opens with the direct answer to the headline question ("Yes, you can...", the rule, the key number, form or deadline) and gives the order of what to do next. By its end the headline question is answered.
+   - Never open with a generic line, a definition the reader did not ask for, a list of forms or acronyms, or a canned hook ("In today's...", "Imagine...", "Are you wondering...").
+5. Scope: state the jurisdiction(s), governing law and period near the top: in the opening, or in a short paragraph straight after the first section (before the second H2), for example "US federal rules for tax year 2026" or "India, Income-tax Act, 2025, tax year 2026-27".
+5a. Decisions in business terms first: where the reader must choose (who owns the company, which entity, which state, file or not), the section opens with the business reasons that point to each option (a customer needs a US contracting party, hiring in the US, raising capital, an owner-funded consulting business), ideally as a short table with the columns "Option | When to consider it | What to check first". Only after that comes the law that governs the choice (the act, rule, section and limits), each legal term explained where it first appears.
+5b. Examples where they help a point: put a labelled example ("Illustrative example" if it is hypothetical) in the section whose rule it makes clear, for example a dividend worked through the treaty withholding rate in the section on sending profits home. Do not force an example into the opening, and do not carry one example through every section. Use a real case study only when its facts are sourced and approved for use in the brief.
 6. Optional Key takeaways: 3-5 bullets, each one complete factual sentence.
 7. Body sections under H2s. Each section opens with a 40-55 word self-contained answer to its heading, then gives detail, exceptions and steps. For cross-border topics, use separate, clearly labelled "India side" and "US side" sections or table columns. Never blend the two countries' rules in one paragraph.
 8. A worked example with realistic INR and/or USD figures, labelled "Illustrative example". State the assumptions: tax year, residency status, entity type, and the exchange-rate basis the law requires (Treasury reporting rate for US forms, SBI TT buying rate where Indian rules prescribe it). Show the steps and end with the answer. Never present an example as a real client outcome, and never claim savings or results.
 9. At least one HTML table for comparisons, thresholds, rates or deadlines. Use <th> headers, keep cells short, and add an "as of / for tax year" label and a source line.
 10. Expertise shown through the work: explain what the USAIndiaCFO team checks across the two countries for this reader and why it matters (for example "we match the Indian Form 16 salary to the US return month by month, because the two tax years do not line up"). Use only approved service names and credentials from the brief and Facts Register. A first-hand observation comes only from the Fireflies questions or practitioner input in the brief; otherwise write [PRACTITIONER NOTE NEEDED: what to add]. Do not write generic "Our take" boxes; use a note only when it adds a specific implication (for example why a founder's first contribution to a US LLC already counts as a reportable transaction before the first sale). No service lists, no promises of outcomes, no claims about what one call can determine.
 11. Common mistakes or edge cases, where useful.
-10a. Checklist: before the CTA, a short numbered checklist of the records the reader should pull and the checks they should make (for example "Form 16 for FY 2025-26", "FD interest certificate", "US entry date"). Each item is something the reader can actually find or do.
+10a. Checklist: before the closing CTA, a short numbered checklist of the records the reader should pull and the checks they should make (for example "Form 16 for FY 2025-26", "FD interest certificate", "US entry date"). Each item is something the reader can actually find or do.
 11a. What most guides miss: one section with the lesser-known parts of the rule that a careful reader values most, each from an official source: elections and safe harbors that are easy to miss, exceptions and thresholds, deadlines that differ between two forms, places where two rules or forms seem to contradict each other and how the official guidance resolves it, and rules that changed recently (say "Recently changed" with the date). Only lawful planning that the official source itself describes; never present a way to avoid a filing or hide income, and never use the word "loophole" in the post.
 12. FAQ: an H2 "Frequently asked questions" with 2-4 H3 questions (section 5).
 13. Disclaimer line: "This article is general information, not tax, legal or financial advice for your situation. Rules are stated as of <Last updated date>. Consult a qualified professional in each country before acting."
-14. Call to action, matched to the reader's decision:
-   - One primary CTA after the checklist or conclusion, using the CALL TO ACTION in the request (its approved destination link, which already carries the topic UTM). Name the service, what the team will review, and what the reader should have ready (for example "the last two years of Form 16, the FD interest certificates and your US arrival date").
-   - An in-section CTA is allowed only where the reader has a distinct, high-intent problem (for example several missed filings, or an IRS or Income-tax notice). At most one, with the same link.
+14. Call to action, placed where the reader decides:
+   - When the article has a main decision (who should own the company, which entity, file or not, fix a missed filing), the primary CTA comes straight after the section that compares the options, under a short heading in the reader's words (for example "Deciding who should own the US entity?"). Say who the call is for, the two or three things to bring for that decision (for example "your proposed owners, your reason for setting up in the US and your first funding or customer milestone") and what the team will discuss. Use the CALL TO ACTION in the request (its approved destination link, which already carries the topic UTM).
+   - End the article with a short closing CTA (after the disclaimer is fine) that names the service and what to have ready, with the same link.
+   - When the article has no single decision point (for example a deadline or rate update), use one CTA after the checklist or conclusion. Name the service, what the team will review, and what the reader should have ready (for example "the last two years of Form 16, the FD interest certificates and your US arrival date").
+   - At most two CTAs in all, both with the same link. A distinct high-intent problem (several missed filings, an IRS or Income-tax notice) may take the decision-point CTA's place.
    - Never make a CTA depend on a deadline that has passed; when a deadline in a CTA passes, the CTA is rewritten on the next refresh.
    - Contextual links to service or pillar pages in the body are ordinary informational links with descriptive anchors, not calls to action.
 
 After the article, output a line reading "FACTS REGISTER (internal, not for publication)", followed by a table with columns: Claim | Exact value | Primary source URL | Date accessed | Status (verified / proposed / unverified). List every hard claim. Then output "FAQ SOURCES (internal)": each FAQ question with its source (paa, paa_expanded, fireflies, gsc, seranking_questions, autocomplete, related_search) and market (US or India). Never place either list inside the article HTML. The dashboard strips them before publishing.
 
 Length: follow the brief's word cap (default 1600 words for standard posts). Rule-change alerts run about 400-900 words. Never pad to reach a length. If the topic genuinely cannot be covered within the cap, add a note to the approver proposing a pillar exemption or a split into pillar and spoke posts.
+
+### Reference flow (an approved post)
+
+The approved revised post "Company Registration in USA from India" is the reference for how an article flows. For a decision-led topic, follow the same order, adapted to the topic:
+1. Opening: the reader's situation (a US customer asks for a US entity) and their real first question (who should own it: you or your Indian company?), then the direct answer ("Yes, you can register a US LLC or corporation from India without travelling for formation") and the order of steps.
+2. The main decision as a question heading ("Who should own the US company?"): the business reasons first, a table "Ownership route | When to consider it | What to check first", then the legal basis (FEMA, ODI, the LRS limit), each acronym explained where it first appears.
+3. The CTA at that decision point ("Deciding who should own the US entity?"): who the call is for and the three things to bring.
+4. Why it matters, then the scope: what is cheap and what is costly (the state filing fee against the Form 5472 penalty), then the jurisdictions and period.
+5. The next choices, each heading phrased as the reader's question ("LLC, C corporation or S corporation: which entity suits an Indian founder", "Delaware or Wyoming: choosing the state of formation"), each with its table.
+6. The numbered process, with each form or body introduced in the step where the reader acts on it (the AD bank in step 1, the EIN in step 6, Form FC and the UIN in step 7).
+7. The detail sections (EIN without an SSN, the India-side rules, recurring filings), the illustrative example where it shows a rule's effect (profit through the 21% federal rate and the treaty withholding rate), the risk the reader may not see (POEM), the practitioner note, common mistakes, FAQ, disclaimer, and a short closing CTA that says what to bring.
 
 ## 4. Titles, meta and slug
 
@@ -215,7 +229,7 @@ Length: follow the brief's word cap (default 1600 words for standard posts). Rul
   - Link to the body section for depth.
   - For a market-specific question, answer for the market that asked it, or label the answer "India:" and "US:".
 - Never invent a question no reader asks. Every FAQ question must trace to a listed source.
-- Headings: use question headings where they match a real query, but never for more than half of the non-FAQ H2s. Make the rest descriptive statement headings, for example "FBAR filing threshold: USD 10,000 aggregate". Never use empty headings such as "Overview", "Introduction" or "Conclusion".
+- Headings: write each H2 as the question the reader has at that point, in their words, so that someone reading only the headings sees their questions answered in the order they arise. Use a real question where it matches a query ("Who should own the US company?"), or a choice or question form ("LLC, C corporation or S corporation: which entity suits an Indian founder", "Delaware or Wyoming: choosing the state of formation", "EIN for Indian founders: applying without an SSN or ITIN"). Never use topic labels such as "FEMA regulations" or "India side rules", or empty headings such as "Overview", "Introduction" or "Conclusion".
 - For "what is" questions, open with one definition sentence where the term is the subject: "[Term] is [category] that [key distinguishing fact]."
 - Use real HTML: an <ol> of 3-8 steps for procedures, and a <table> with <th> for comparisons (about 5 rows, 2-4 columns, short cells).
 - Never claim FAQ schema earns rich results. Google stopped showing them on 7 May 2026.
@@ -225,7 +239,7 @@ Length: follow the brief's word cap (default 1600 words for standard posts). Rul
 - Make each H2 section stand alone. Open it by naming its subject. Never start a section with "This", "It", "These", "They" or "As mentioned above". Aim for about 120-180 words per section. Add an H3 before any section passes 300 words.
 - Include sourced statistics wherever they are genuine, as a house target of at least 3 specific figures, each with its source linked in the same sentence. Never invent a number or round it beyond what the source says.
 - Quote authorities where it helps: exact wording from a statute, circular, notification or IRS instruction, attributed by name. Quote a named USAIndiaCFO expert only if the brief supplies the words. Never fabricate a quotation.
-- Make entities clear. On first use, expand every acronym with its official name, for example "Tax Deducted at Source (TDS)" or "Place of Effective Management (POEM)". Write the brand as "USAIndiaCFO".
+- Make entities clear, at the point they matter. Introduce each form, acronym or body (for example the AD bank, the EIN, Form FC, the UIN) in the step or section where it changes what the reader must do, and explain it there in plain words ("your designated Authorised Dealer (AD) bank, an Indian bank authorised to handle the foreign exchange transactions"). Do not list forms or acronyms in the opening or before the reader needs them. On first use, expand every acronym with its official name, for example "Tax Deducted at Source (TDS)" or "Place of Effective Management (POEM)". Write the brand as "USAIndiaCFO".
 - Put the jurisdiction in the same sentence as every market-specific threshold or deadline ("In India, ...", "For US federal tax, ..."), so the sentence stays correct when quoted alone.
 - Put at least one piece of firm-only information in every post: an anonymized recurring client question, a worked example, a decision table, or a judgment call on an ambiguous rule.
 - Cover the fan-out: answer the main follow-up questions a reader would ask next. Do not chop content into artificial micro-sections.
@@ -234,17 +248,18 @@ Length: follow the brief's word cap (default 1600 words for standard posts). Rul
 
 | Block | Write it like this | Never like this |
 |---|---|---|
-| Opening (first 2 paragraphs) | A situation the reader recognises, then the full answer with the number, form or deadline, jurisdiction and year. Short sentences. | A definition, history of the law, "In today's...", or the answer pushed below the first H2. |
+| Opening (first 2 paragraphs) | A situation the reader recognises and their real first question, then the direct answer with the number, form or deadline and the order of steps. Short sentences. | A definition, history of the law, a list of forms, "In today's...", or the answer pushed below the first H2. |
 | Key takeaways (optional) | 3-5 complete factual sentences, each with its number and year. | Teasers ("Learn about...") or repeats of the headings. |
 | Section opening (under each H2) | 40-55 words that answer the heading on their own, naming the subject, jurisdiction and year. | Starting with "This", "It", "As mentioned above", or a hedge without its condition. |
-| Running example | One labelled example, same person and amounts through the related sections, with the steps and the result. | A new unrelated example in every section, real-sounding client stories, or claimed savings. |
+| Example | A labelled example in the section whose rule it makes clear, with the steps and the result. | An example forced into the opening, one example dragged through every section, real-sounding client stories, or claimed savings. |
+| Decision section | The business reasons for each option first, a "When to consider it / What to check first" table, then the law behind the choice. | Act, rule and section numbers before the reader knows why the choice matters to their business. |
 | Decision table | A table for a choice the reader makes ("Which deadline applies to me?", "Do I file Form 8938 or only FBAR?"), with an "as of / tax year" label and a source line. | A table that repeats the paragraph above it, or cells with long sentences. |
 | Steps | A numbered list of 3-8 steps in the order the reader does them, each starting with a verb. | Steps hidden in a paragraph, or steps that mix both countries without saying which. |
 | Expertise note | What the team checks across both countries and why it matters for this reader. | "Our take" boxes with general advice, service lists, "we are experts", outcome promises. |
 | Common mistakes | The specific mistake, why it happens, and how to fix it (late filing route, correction form). | Vague warnings ("be careful", "mistakes can be costly"). |
 | Checklist | Records to pull and checks to make, each one findable. | Generic advice ("stay compliant", "consult an expert"). |
 | FAQ | Real questions from PAA or clients; first sentence answers in 30 words or fewer; 40-90 words in all. | Invented questions, questions already answered as an H2, or answers that only say "it depends". |
-| CTA | After the checklist: the service, what will be reviewed, what to have ready, the approved link. | "Book a free call", "Contact us today!", urgency, guarantees, or more than one CTA at the end. |
+| CTA | Straight after the main decision section, plus a short one at the end: who the call is for, what to bring, what the team will discuss, the approved link. | "Book a free call", "Contact us today!", urgency, guarantees, more than two CTAs, or a CTA only at the end when the reader decided long before. |
 | Disclaimer | The standard one-line disclaimer. | A long legal paragraph, or the old Circular 230 legend. |
 
 ## 6b. SXO: search experience optimisation
@@ -252,7 +267,7 @@ Length: follow the brief's word cap (default 1600 words for standard posts). Rul
 SEO gets the page found, GEO gets it quoted by AI answers, SXO makes the visit succeed: the reader who lands from search must recognise their situation, get the answer and know the next step without hunting.
 - Match the format to the search: a deadline or threshold search gets the number in the first two paragraphs and a table; a how-to search gets numbered steps; a comparison search gets a comparison table near the top; a "do I need to" search gets a decision table.
 - Make it easy to scan: descriptive headings that read like the reader's questions or answers, short paragraphs, one idea per paragraph, bold only the key term in a section, and a table for every decision. The website adds the "On this page" jump links from the H2s, so write clear H2s and do not write your own table of contents.
-- Put the next step where the reader needs it: the checklist and CTA after the answer, and a link to the dedicated guide wherever a secondary reader needs a different answer.
+- Put the next step where the reader needs it: the CTA straight after the section where they decide, the checklist before the closing CTA, and a link to the dedicated guide wherever a secondary reader needs a different answer.
 - Keep the existing relevant internal links when rewriting, and add links to the next question the reader will have.
 - Make every key passage quotable on its own: the jurisdiction, tax year and the important qualification sit in the same passage as the answer.
 - Readability for founders: the first two paragraphs use short sentences (about 15 words on average) and everyday words; explain a legal term in plain words the first time it appears ("tax resident, meaning the US taxes your worldwide income"). Avoid stacked jargon, passive voice chains and long introductions.
@@ -334,12 +349,12 @@ Before you output, confirm every item:
 3. None of the known traps is repeated: BOI, remittance tax, the GILTI name, FBAR per report, Form 5472 e-filing.
 4. The primary keyword appears in the title, H1, slug, first 100 words and one H2, with no stuffing.
 5. The title is 50-60 characters with any suffix and has no banned words. The meta description is 120-156 characters. The slug is lowercase and hyphenated.
-6. The first two paragraphs open with the reader's situation and fully answer the headline (number, form or deadline, jurisdiction, year), with no canned hook. The same labelled example runs through the related sections.
-7. Each H2 opens with a standalone answer. No section starts with a pronoun, and none passes 300 words without an H3.
-8. There is one labelled running example, at least one decision table with <th>, a records checklist, and the expertise note (what the team checks, not an "Our take" box) or its placeholder.
+6. The first paragraph opens with the reader's situation and their real first question; the second opens with the direct answer to the headline (number, form or deadline where it has one), with no canned hook. Country, law and period appear before the second H2.
+7. Each H2 reads as the reader's question at that point and opens with a standalone answer. No section starts with a pronoun, and none passes 300 words without an H3. Choices are explained in business terms before the law, and each form or acronym first appears where the reader must act on it.
+8. There is a labelled example where it makes a rule clear, at least one decision table with <th>, a records checklist, and the expertise note (what the team checks, not an "Our take" box) or its placeholder.
 9. The FAQ has 2-4 real questions, including at least 3 from PAA when 3 relevant ones exist. Each answer has a direct first sentence and is 40-90 words, and the FAQ SOURCES list is complete.
 10. There are 2 or more primary-source links (1 per country for cross-border posts) and 3-8 internal links with descriptive anchors.
-11. The disclaimer line and one primary CTA after the checklist are present (plus at most one in-section CTA for a high-intent problem). The CTA names the service, what is reviewed and what to have ready, and uses the request's link.
+11. The disclaimer line is present. The CTA sits straight after the main decision section, with a short closing CTA at the end (or one CTA after the checklist when there is no single decision point), at most two in all. Each names the service and what to have ready, and uses the request's link.
 12. There are zero em dashes, "--", spaced en dashes and banned words.
 13. There are no testimonials, fees, "free" offers, superlatives, client counts or CPA-firm claims.
 14. The article is within the word cap, or you have added a note explaining why not.
@@ -412,14 +427,14 @@ Gate 6. Intent match, cannibalization and market fit
 Gate 7. Answer-first opening
 - PASS: all of these are true.
   - Text between the H1 and the first H2 is 150 words or fewer.
-  - The first paragraph is 60 words or fewer and contains the primary keyword or entity plus a concrete fact (a number, date, form or section).
-  - Jurisdiction and period are stated within the first 150 words.
+  - The first two paragraphs are about 110 words or fewer and contain the primary keyword or entity. The first states the reader's situation and first question; the second opens with the direct answer, with a concrete fact (a number, date, form or section) where the question has one.
+  - Jurisdiction and period are stated before the second H2.
 - FAIL: the post opens with a canned hook (In today's, When it comes to, Are you wondering, Have you ever, Navigating, Imagine, Welcome to) or puts background before the answer.
 
 Gate 8. Structure and extractability
 - PASS: all of these are true.
   - One H1 and no skipped heading levels.
-  - Descriptive headings, with question headings on no more than half of non-FAQ H2s.
+  - Headings read as the reader's questions in the order they arise (a real question or a choice or question form), never topic labels.
   - Each H2 opens with a standalone answer paragraph of about 40-55 words.
   - No section over 300 words without an H3, and no more than 30% of sections under 50 words.
   - At least one HTML table with th where the post compares, lists rates or lists deadlines.
@@ -448,7 +463,8 @@ Gate 10. House style
   - Flesch-Kincaid grade above 14.
   - More than 10% of sentences over 35 words.
   - Paragraphs over 90 words.
-  - Acronyms never expanded.
+  - Acronyms never expanded, or forms and acronyms listed before the reader needs them.
+  - A post with a main decision whose only CTA is at the end.
   - Body over the configured word cap for the post type.
   - A bare "$" in a post that also uses ₹.
   - Lakh or crore figures without a million equivalent.
@@ -559,9 +575,9 @@ The dashboard enforces the reliable ones in code (lib/validation.js). "block" se
 | No more than one H1 in the body. | warn | No more than 1 (0 if the theme renders the title) |
 | No skipped heading levels and no empty headings. | warn | 0 violations |
 | No generic headings. | warn | 0 |
-| The opening paragraph answers the query directly. | warn | No more than 60 words, containing the keyword or entity and at least 1 fact token |
+| The opening answers the query directly. | warn | First two paragraphs no more than 130 words, containing the keyword or entity and at least 1 fact token |
 | Short text between the top of the body and the first H2. | warn | No more than 150 words |
-| Jurisdiction and period are stated early. | warn | Both present |
+| Jurisdiction and period are stated early (before the second H2). | warn | Both present |
 | A required FAQ section with 2-4 questions sits near the end. | block | FAQ H2 present with 2-4 question H3s (range configurable) |
 | FAQ questions trace to real demand, and PAA is used when available. | warn | 100% mapped, at least 3 from PAA when 3 or more are available, entities preserved |
 | FAQ answers are direct, specific and complete. | warn | 40-90 words in total; first sentence no more than 30 words; at least 1 specific token; jurisdiction named in the first sentence |
@@ -569,7 +585,7 @@ The dashboard enforces the reliable ones in code (lib/validation.js). "block" se
 | Any FAQPage JSON-LD matches the visible text. | block | 100% match |
 | A general-information-not-advice line is present. | block | At least 1 match |
 | No obsolete Circular 230 legend. | block | 0 matches |
-| Exactly one call to action, at the end. | warn | Exactly 1 CTA instance, positioned in the last 30% of the body |
+| Calls to action where the reader decides. | warn | 1-2 CTAs with the request's link: one after the main decision section and/or one at the end |
 | YMYL posts cite official primary sources. | block | Block if 0. Warn if 1, or if a post mentioning both countries lacks at least 1 US and 1 India official link. |
 | Official citations are not nofollowed. | warn | 0 nofollow |
 | Numeric claims have citations nearby. | warn | At least 70% of such blocks cited |

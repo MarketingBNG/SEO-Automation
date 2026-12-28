@@ -9,12 +9,14 @@ import * as settings from '@/lib/settings';
 import prisma from '@/lib/prisma';
 import { goalBlock } from '@/lib/goal';
 import { getWriterPlaybook } from '@/lib/playbook';
+import { relevantTo, dropRepeats, insightLines } from '@/lib/promptHygiene';
 
 // from: 'lab' (default): the blog prompts take their keywords from the lab's own monthly strategy, so the strategy
 // block (focus, pillars, planned topics) is that plan's and the prompt and the keyword come from the same month.
 // With no lab plan yet it falls back to the approved production strategy, as the keyword list does
 // (app/api/seolab/keywords/route.ts). The block's wording stays production's.
-export async function buildLabSystemPrompt({ from = 'lab' } = {}) {
+// keyword: as production's buildSystemPrompt(keyword): only client questions that fit the topic.
+export async function buildLabSystemPrompt({ from = 'lab', keyword = '' } = {}) {
   const maxWords = await settings.get('max_words');
   const voiceGuidelines = await settings.get('voice_guidelines');
 
@@ -26,12 +28,13 @@ high-engagement blogs and our own analytics) - apply these techniques on top of 
 rules below, without ever compromising accuracy or the anti-filler rules:\n${activeSkill.skill_content}`
     : '';
 
-  const approvedInsights = await prisma.client_insights.findMany({
+  const recentInsights = await prisma.client_insights.findMany({
     where: { status: 'approved' },
     select: { title: true, overview: true },
     orderBy: { id: 'desc' },
-    take: 5,
+    take: keyword ? 60 : 5,
   });
+  const approvedInsights = keyword ? relevantTo(keyword, recentInsights, (i) => `${i.title || ''} ${i.overview || ''}`, 5) : recentInsights;
 
   const clientInsightReference = approvedInsights.length
     ? `\n\nREAL CLIENT QUESTIONS/CONTEXT: themes from recent client conversations (via Fireflies
@@ -42,7 +45,7 @@ article's topic - real questions people actually ask beat generic ones. Always w
 the rest of the article) in English, regardless of what language the original conversation was in.
 NEVER mention or imply any specific client's name, company, or identifying detail from these - use
 them only for the general question/pain point, never the individual case:\n` +
-      approvedInsights.map((i) => `- ${i.overview}`).join('\n')
+      approvedInsights.map((i) => `- ${insightLines(i.overview)}`).join('\n')
     : '';
 
   let activeStrategy = null;
@@ -71,10 +74,10 @@ Planned topics: ${(activePlan.blogPlan?.calendar || []).map((b) => `${b.title} [
     : '';
 
   const playbook = getWriterPlaybook();
-  const lessons = String((await settings.get('writer_lessons')) || '').trim();
+  const lessons = dropRepeats(String((await settings.get('writer_lessons')) || '').trim());
   // The Writer agent's memory: reviewers' rejections, the team's rules, and facts it got wrong before.
   // LAB: read-only recall (production's recall counts uses and saves a snapshot; the lab writes nothing).
-  const memory = await import('./memoryRead').then((m) => m.recallReadOnly('writer', { also: ['fact-check'], limit: 25, kinds: ['mistake', 'preference', 'lesson', 'fact'] })).catch(() => '');
+  const memory = dropRepeats(await import('./memoryRead').then((m) => m.recallReadOnly('writer', { also: ['fact-check'], limit: 25, kinds: ['mistake', 'preference', 'lesson', 'fact'] })).catch(() => ''), lessons);
   const playbookReference = playbook
     ? `\n\nSEO / GEO / AEO PLAYBOOK (permanent, researched and fact-checked; follow it on every article,
 together with the house rules above; if anything here conflicts with accuracy or the house voice,
@@ -84,7 +87,7 @@ HOW THE PLAYBOOK MAPS TO THIS DASHBOARD (these override the playbook where they 
 - Do NOT write an <h1> in the content: the website prints the SEO title as the H1. Start at <h2>.
 - Never number headings (no "1.", "2)" or "Step 3:" at the start of an H2 or H3): the website numbers its own "On this page" list. Use a numbered list (<ol>) inside a section for steps.
 - Byline: do NOT write a byline, author name or reviewer line. The dashboard adds the author, the CA/CPA reviewer and the "last reviewed" date when the post is published. Do not write "Published" or "Last updated" dates either.
-- Call to action: one primary call to action after the records checklist or conclusion (it may come after the disclaimer), written for THIS article's reader and their decision, using the CALL TO ACTION given in the request (its service and link; the link already carries the topic tracking, use it exactly). Name the service, what the team will review and what the reader should have ready. One or two sentences, no hype, no "free", no urgency, the link on descriptive anchor text. At most one extra in-section call to action, with the same link, only where the reader has a distinct high-intent problem (for example several missed filings or a notice).
+- Call to action: put it where the reader decides. When the article has a main decision (who should own it, which entity, file or not), the primary call to action comes straight after the section that compares the options, under a short heading in the reader's words (for example "Deciding who should own the US entity?"): who the call is for, the two or three things to bring for that decision, and what the team will discuss. End the article with a short closing call to action (it may come after the disclaimer) that says what to have ready. With no single decision point, use one call to action after the records checklist or conclusion. Use the CALL TO ACTION given in the request (its service and link; the link already carries the topic tracking, use it exactly) on descriptive anchor text, written for THIS article's reader: at most two calls to action, both with that link, one to three sentences each, no hype, no "free", no urgency.
 - The Facts Register goes ONLY in the ===FACTS=== section of the output format below, never in ===CONTENT===. List the FAQ sources (each FAQ question with its source and market, e.g. "paa, US") as bullets at the end of ===RESEARCH_NOTES===.
 - Placeholders such as [PRACTITIONER NOTE NEEDED] and [VISUAL SUGGESTION: ...] are allowed; the reviewer replaces them and publishing is blocked until they do. NEVER write notes to us inside the article ("Here is your...", "CTA section", "Meta description:", "I hope this helps"): a check blocks any draft that has them.`
     : '';
@@ -114,20 +117,28 @@ VOICE (USAIndiaCFO blog house style): ${voiceGuidelines}
   Tax Act, 1961", "Form 8833", "IRC Section 6651").
 - Reader first: before writing, decide the one primary reader, what happened to them, what they
   searched and the decision they must make (playbook section 0), and note it in ===RESEARCH_NOTES===.
-- Structure: open with a situation that reader recognises and fully answer the headline within the
-  first two paragraphs (together under about 110 words, with the number, form or deadline, country
-  and tax year), then clear H2/H3 sections, real HTML tables for comparisons, rates,
+- Structure: open with a situation that reader recognises and the first question they actually have in
+  it (often the decision, said in business terms: funding, who signs contracts, what to file); the
+  second paragraph opens with the direct answer to the headline and the order of what to do (together
+  under about 110 words, with the number, form or deadline where the question has one); state the
+  country, law and period in the opening or straight after the first section. Then H2/H3 sections
+  whose headings read as the reader's questions in the order they arise, real HTML tables for comparisons, rates,
   thresholds and deadlines, a common-mistakes or recommended-practices section where relevant, and
   a REQUIRED FAQ section near the end: an <h2>Frequently Asked Questions</h2> with 2-4 real reader
   questions as <h3>s (at least 3 from Google's "People also ask" list in the research brief whenever 3
   relevant ones exist), each answered directly in about 40-60 words, not repeating the body. When PAA
   is thin, fill from approved real client questions below, then the question searches in the brief.
   Keep Google's wording (fix only grammar) and use only questions that genuinely fit the topic.
-- ONE RUNNING EXAMPLE: the situation in the opening becomes a labelled example (e.g. "Example: an
-  Indian engineer who moved to the US in 2025 with a ₹10 lakh fixed deposit ...") carried through the
-  related sections, so the reader sees how the same income or asset is treated on each side. Use only
-  verified figures in it. Keep every section earning its place: open sections with the point, short
-  paragraphs, concrete numbers, decision tables, a records checklist before the call to action, and a
+- BUSINESS TERMS FIRST: where the reader must choose (who owns it, which entity, which state), give the
+  business reasons for each option first, ideally a short table (option, when to consider it, what to
+  check first), and only then the law behind it (act, rule, section, limits).
+- EXAMPLES WHERE THEY HELP: put a labelled example ("Illustrative example", verified figures only) in
+  the section whose rule it makes clear, for example a dividend worked through the treaty withholding
+  rate. Do not force an example into the opening or carry one example through every section.
+- FORMS AND ACRONYMS WHEN THEY MATTER: introduce each form, acronym or body (the AD bank, the EIN,
+  Form FC) in the step where it changes what the reader must do, expanded and explained in plain words
+  there; never list forms in the opening. Keep every section earning its place: open sections with the point, short
+  paragraphs, concrete numbers, decision tables, a records checklist before the closing call to action, and a
   clear next step. Write like a senior practitioner talking to a founder, not like a textbook.
 - PRECISION: every "may apply", "it depends" or "subject to eligibility" names its condition and the
   next check in the same paragraph; every deadline says whose it is, which return and year, and how

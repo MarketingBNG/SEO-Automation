@@ -251,7 +251,7 @@ async function validateDraft({ title, meta, content, facts, keyword, paaQuestion
   // K1: notes to us, chat text and placeholders never reach readers.
   for (const i of aiLeftovers(title, meta, content)) issues.push(i);
   // Rule 9: the call to action for this blog's service is linked.
-  if (ctaUrl && !String(content).includes(String(ctaUrl).split('?')[0])) issues.push(`End with the call to action given in the request, linked to ${ctaUrl}.`);
+  if (ctaUrl && !String(content).includes(String(ctaUrl).split('?')[0])) issues.push(`Add the call to action given in the request, linked to ${ctaUrl}, where the reader decides and at the end.`);
 
   // Lower-cased plain text (entities decoded, curly quotes straightened) for the phrase checks.
   const bodyText = plainText(content);
@@ -364,7 +364,7 @@ async function validateDraft({ title, meta, content, facts, keyword, paaQuestion
     const hint = (k) => `"${k.keyword}"${k.volume ? ` (${k.volume}/month)` : ''}`;
     const needed = chosen.secondary.length >= 3 ? 2 : 1;
     if (chosen.secondary.length >= 2 && cov.coveredSecondary < needed) {
-      issues.push(`The keyword plan is not followed: only ${cov.coveredSecondary} of ${chosen.secondary.length} planned secondary keywords appear. Work these into H2/H3 headings and the text under them, in natural wording: ${missing.map(hint).join(', ')}.`);
+      issues.push(`The keyword plan is not followed: only ${cov.coveredSecondary} of ${chosen.secondary.length} planned secondary keywords appear. Work these in where the plan says, in natural wording (inside a heading written as the reader's question, or in the text; never a bare keyword label): ${missing.map(hint).join(', ')}.`);
     } else if (missing.length) {
       warnings.push(`Planned secondary keyword(s) not in the article: ${missing.map(hint).join(', ')}.`);
     }
@@ -455,9 +455,11 @@ function craftChecks({ title, meta, content, keyword, plainText, wc, allLinks, i
   const beforeH2 = stripHtml(html.split(/<h2[\s>]/i)[0]);
   const introWords = beforeH2 ? beforeH2.split(' ').length : 0;
   if (introWords > 150) warnings.push(`There are ${introWords} words before the first H2; keep the introduction under about 150.`);
-  const first150 = text.split(' ').slice(0, 150).join(' ');
-  if (!/\b(US|U\.S\.|United States|IRS|federal|India|Indian|CBDT|RBI)\b/.test(first150) || !/\b20\d{2}(-\d{2})?\b|tax year|financial year|\bFY\b/i.test(first150)) {
-    warnings.push('The first 150 words should say which country the rules are for and which tax year or period.');
+  // Scope sits in the opening or straight after the first section (before the second H2).
+  const h2At = [...html.matchAll(/<h2[\s>]/gi)].map((m) => m.index ?? 0);
+  const top = stripHtml(h2At.length > 1 ? html.slice(0, h2At[1]) : html).split(' ').slice(0, 500).join(' ');
+  if (!/\b(US|U\.S\.|United States|IRS|federal|India|Indian|CBDT|RBI)\b/.test(top) || !/\b20\d{2}(-\d{2})?\b|tax year|financial year|\bFY\b/i.test(top)) {
+    warnings.push('Say which country the rules are for and which tax year or period near the top: in the opening or straight after the first section.');
   }
 
   // Closing, disclaimer, legacy legends

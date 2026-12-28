@@ -30,6 +30,17 @@ function clusterList(items, getText) {
   return [...map.entries()].map(([key, members]) => ({ key, terms: new Set(key.split(' ')), members }));
 }
 
+// Searches that use a wrong name for the subject, and the official name. Readers search them, so they stay in the
+// plan, but an article for CAs and CPAs must not put the wrong name in a heading.
+const MISNOMERS: [RegExp, string][] = [
+  [/\bemployee\s+(identification|id)\b/i, 'Employer Identification Number (EIN)'],
+  [/\bemployees?\s+tax\s+id(entification)?\b/i, 'Employer Identification Number (EIN)'],
+];
+function misnomer(phrase) {
+  const hit = MISNOMERS.find(([re]) => re.test(String(phrase || '')));
+  return hit ? hit[1] : '';
+}
+
 // The keywords chosen for one blog, and where each goes.
 function chooseKeywords(plan, keyword) {
   const primaryTerms = coreTerms(keyword);
@@ -72,20 +83,31 @@ function chooseKeywords(plan, keyword) {
 
   const placement: any[] = [];
   if (keyword) placement.push({ type: 'primary', keyword, place: 'Title (in the first 5 words), the opening answer (first 100 words), one H2, the meta description once, and the URL slug' });
-  secondary.forEach((s, i) =>
+  // Headings are the reader's questions (reviewer feedback): a secondary keyword goes inside a question or claim in
+  // natural wording, never as a bare label ("US companies registration: LLC or C corporation"). A search that
+  // misnames the subject ("employee identification number" for the Employer Identification Number) is used once
+  // in the text as the way people search, never in a heading, so the post does not repeat the wrong name.
+  let headingSlots = 3;
+  secondary.forEach((s) => {
+    const wrong = misnomer(s.keyword);
+    const heading = !wrong && headingSlots-- > 0;
     placement.push({
       type: 'secondary',
       keyword: s.keyword,
       volume: s.volume,
-      place: i < 3 ? 'An H2 or H3 heading (as a natural section title), plus once in the text under it' : 'Once or twice in the body text',
-      alsoCounts: s.variants,
-    })
-  );
+      place: wrong
+        ? `Common search wording, not the official name (the official term is "${wrong}"): once in the body text only, for example "often searched as ${s.keyword}"; never in a heading, the title or the meta description`
+        : heading
+          ? `One H2 or H3 written as the reader's question or a claim, with this keyword inside it in natural wording (never a bare keyword label), plus once in the text under it`
+          : 'Once or twice in the body text',
+      alsoCounts: wrong ? [] : s.variants,
+    });
+  });
   questions.forEach((q, i) =>
     placement.push({ type: 'question', keyword: q.keyword, source: q.source, place: i === 0 ? 'A FAQ question (keep the wording); also answer it in the body if it is central' : 'A FAQ question (keep the wording), answered in 40 to 60 words' })
   );
   related.forEach((r) => placement.push({ type: 'related', keyword: r.keyword, place: 'Natural wording in a heading or the body text' }));
-  tracked.forEach((t) => placement.push({ type: 'tracked', keyword: t.keyword, position: t.position, place: 'An H2/H3 heading or the body text, once, where it reads naturally' }));
+  tracked.forEach((t) => placement.push({ type: 'tracked', keyword: t.keyword, position: t.position, place: misnomer(t.keyword) ? 'The body text, once, as the way people search' : 'The body text or inside a reader-question heading, once, where it reads naturally' }));
 
   return { primary: keyword, secondary, coveredByPrimary, questions, related, surfer, tracked, placement };
 }
@@ -106,7 +128,7 @@ function planForPrompt(chosen) {
     chosen.placement.filter((p) => p.type === 'question').forEach((p) => lines.push(`  * "${p.keyword}" (${p.source}): ${p.place}.`));
   }
   if (chosen.related.length) lines.push(`- RELATED SEARCHES (long-tail wording that fits): ${chosen.related.map((r) => `"${r.keyword}"`).join(', ')}.`);
-  if (chosen.tracked?.length) lines.push(`- TRACKED IN SE RANKING (the strategy measures our rankings on these; use each once in a heading or the text, naturally): ${chosen.tracked.map((t) => `"${t.keyword}"${t.position ? ` (we rank ${t.position})` : ''}`).join(', ')}.`);
+  if (chosen.tracked?.length) lines.push(`- TRACKED IN SE RANKING (the strategy measures our rankings on these; use each once in the text or inside a reader-question heading, naturally, never as a bare label): ${chosen.tracked.map((t) => `"${t.keyword}"${t.position ? ` (we rank ${t.position})` : ''}`).join(', ')}.`);
   if (chosen.surfer.length) lines.push(`- COVERAGE TERMS from the top-ranking pages (cover the ones that fit; never exceed a maximum): ${chosen.surfer.map((t) => `${t.term}${t.min !== null ? ` (${t.min}${t.max ? `-${t.max}` : '+'})` : ''}`).join('; ')}.`);
   return lines.join('\n');
 }
