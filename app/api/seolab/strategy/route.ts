@@ -6,7 +6,7 @@
 // 'seolab-strategy' on the AI credits page); in Testing mode it waits in the queue for Claude Code instead.
 import { NextResponse } from 'next/server';
 import { buildLabStrategy, latestLabStrategy, labStrategyDue, labStrategyMode } from '@/lib/seolab/strategy/prompt';
-import { prisma } from '@/lib/prisma';
+import { labProductionStrategy } from '@/lib/seolab/strategySource';
 import { methodNotAllowed } from '../../_lib/http';
 
 export const runtime = 'nodejs';
@@ -22,9 +22,10 @@ export async function GET() {
   const due = await labStrategyDue().catch(() => null);
   const mode = labStrategyMode();
   // Production mode: which approved production strategy the lab's writer and keyword list use.
-  const production = mode === 'production'
-    ? await prisma.seo_strategies.findFirst({ where: { status: 'approved', plan_json: { not: null } }, orderBy: { id: 'desc' }, select: { period: true } }).catch(() => null)
-    : null;
+  // Production mode: which production strategy the lab's writer and keyword list use: this month's, approved or
+  // pending review (lib/seolab/strategySource.ts).
+  const pick = mode === 'production' ? await labProductionStrategy().catch(() => null) : null;
+  const production = pick ? { period: pick.row.period, pending: pick.pending } : null;
   return NextResponse.json({ job: job(), latest, due, mode, production });
 }
 

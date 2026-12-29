@@ -59,8 +59,10 @@ them only for the general question/pain point, never the individual case:\n` +
     }
   }
   if (!activePlan) {
-    activeStrategy = await prisma.seo_strategies.findFirst({ where: { status: 'approved', plan_json: { not: null } }, orderBy: { id: 'desc' } });
-    activePlan = activeStrategy?.plan_json ? JSON.parse(activeStrategy.plan_json) : null;
+    // This month's production strategy, approved or pending review, as the keyword list (lib/seolab/strategySource.ts).
+    const pick = await import('./strategySource').then((m) => m.labProductionStrategy()).catch(() => null);
+    activeStrategy = pick ? { period: pick.row.period } : null;
+    activePlan = pick?.row.plan_json ? JSON.parse(pick.row.plan_json) : null;
   }
 
   const strategyReference = activePlan

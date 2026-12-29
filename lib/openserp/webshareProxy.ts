@@ -250,10 +250,10 @@ const MB = 1_000_000;
 // One-day extra for a run that cannot wait for tomorrow: WEBSHARE_EXTRA_TODAY_MB="YYYY-MM-DD:MB" (UTC date, at
 // most 200 MB) adds MB to that day's share only, and does nothing on any other day, so it ends by itself.
 // The month cap and its reserve still hold, and what it takes comes out of the days left (each gets a little less).
-// The admin's "Add 30 MB for today" button (app/api/seolab/data-extra) gives EXTRA_BUTTON_MB more than what was
+// The admin's "Add 100 MB for today" button (app/api/seolab/data-extra) gives EXTRA_BUTTON_MB more than what was
 // already used today when it was pressed (stored in the lab store under webshare-extra:<UTC date>), so the full
-// 30 MB can be used even when the day had already gone past its share. Once a day; the month cap and reserve hold.
-export const EXTRA_BUTTON_MB = 30;
+// 100 MB can be used even when the day had already gone past its share. Once a day; the month cap and reserve hold.
+export const EXTRA_BUTTON_MB = 100;
 const extraKey = (dayStart: number) => `webshare-extra:${new Date(dayStart).toISOString().slice(0, 10)}`;
 export const todayStart = (now = Date.now()) => Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate());
 function envExtraToday(dayStart: number): number {

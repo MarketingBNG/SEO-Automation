@@ -6,6 +6,7 @@ import prisma from '@/lib/prisma';
 import { hasKeptTerms } from '@/lib/openserp/terms';
 import { listSerpSnapshots } from '@/lib/seolab/serpStore';
 import { latestLabStrategy } from '@/lib/seolab/strategy/prompt';
+import { labProductionStrategy, labStrategyLabel } from '@/lib/seolab/strategySource';
 import { methodNotAllowed } from '../../_lib/http';
 
 export const runtime = 'nodejs';
@@ -24,9 +25,11 @@ export async function GET() {
       plan = lab.plan;
       fromLab = true;
     } else {
-      s = await prisma.seo_strategies.findFirst({ where: { status: 'approved', plan_json: { not: null } }, orderBy: { id: 'desc' } });
-      if (!s?.plan_json) return NextResponse.json({ error: 'No approved strategy yet: approve a strategy in production first (the SEO Lab uses the latest approved one)' }, { status: 404 });
-      plan = JSON.parse(s.plan_json);
+      // This month's production strategy, approved or still waiting for review (lib/seolab/strategySource.ts).
+      const pick = await labProductionStrategy();
+      if (!pick?.row.plan_json) return NextResponse.json({ error: 'No production strategy yet: generate one on the Strategy page (the SEO Lab uses the one covering today, approved or pending review)' }, { status: 404 });
+      s = { period: pick.row.period, label: labStrategyLabel(pick), pending: pick.pending };
+      plan = JSON.parse(pick.row.plan_json);
     }
     // Priority order, so that when the day's proxy data runs out the keywords that matter most are done:
     // 1. blog calendar keywords whose post is coming (soonest publish date first; up to 2 days past still counts)
@@ -75,7 +78,7 @@ export async function GET() {
     // (default 3), so their full data is collected while there is time to wait out a resting country.
     const promptAhead = Math.max(0, Number(process.env.LAB_PROMPT_DAYS_AHEAD ?? 3)) * 86_400_000;
     const promptKeywords = [...new Set<string>(upcoming.filter((b: any) => Number.isFinite(b.t) && b.t <= now + promptAhead).map((b: any) => b.kw))].filter((k) => keywords.includes(k));
-    return NextResponse.json({ keywords, termsKeywords, promptKeywords, keptTerms: kept, haveSerp, notes, source: fromLab ? 'lab strategy' : 'approved strategy (no lab strategy yet)', period: s.period });
+    return NextResponse.json({ keywords, termsKeywords, promptKeywords, keptTerms: kept, haveSerp, notes, source: fromLab ? 'lab strategy' : `production strategy ${s.label}`, period: s.period, pending: !!s.pending });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }

@@ -150,8 +150,9 @@ export async function buildLabCompactSystemPrompt({ from = 'lab', keyword = '' }
   }
   // No lab plan yet: the approved production strategy, as the keyword list falls back to.
   if (!plan) {
-    const s = await prisma.seo_strategies.findFirst({ where: { status: 'approved', plan_json: { not: null } }, orderBy: { id: 'desc' } });
-    if (s?.plan_json) { period = s.period; plan = JSON.parse(s.plan_json); }
+    // This month's production strategy, approved or pending review (lib/seolab/strategySource.ts).
+    const pick = await import('./strategySource').then((m) => m.labProductionStrategy()).catch(() => null);
+    if (pick?.row.plan_json) { period = pick.row.period || ''; plan = JSON.parse(pick.row.plan_json); }
   }
   const lessons = dropRepeats(String((await settings.get('writer_lessons')) || '').trim());
   // Memory lines that repeat a lesson (or an earlier memory line) are left out, as in production.

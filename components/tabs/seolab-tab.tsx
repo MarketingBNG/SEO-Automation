@@ -167,7 +167,7 @@ export default function SeoLabTab() {
   const [stamp, setStamp] = useState('');
   const [progress, setProgress] = useState('');
   const [capWhy, setCapWhy] = useState(''); // the limit message that paused the last run
-  const [extraBusy, setExtraBusy] = useState(false); // the admin's "Add 30 MB for today" call
+  const [extraBusy, setExtraBusy] = useState(false); // the admin's "Add 100 MB for today" call
   const [guard, setGuard] = useState<GuardUsage | null>(null);
   // The keywords of the last run, one row each. Each row's prompt is the lab brief (built on the row's
   // Build prompt button): the one prompt this page makes.
@@ -227,6 +227,24 @@ export default function SeoLabTab() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // While the list comes from a strategy still pending review, coming back to the page checks it again (at most once
+  // a minute), so the "pending review" tag goes as soon as the strategy is approved, without a reload. Only the label
+  // changes: the approved plan is the same plan, so the list and its data stay as they are.
+  useEffect(() => {
+    if (!/pending review/i.test(kwSource)) return;
+    let last = Date.now();
+    const recheck = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - last < 60_000) return;
+      last = Date.now();
+      labFetch('/api/seolab/keywords', { cache: 'no-store' })
+        .then((r) => { if (r.ok && r.body?.source) setKwSource(String(r.body.source)); })
+        .catch(() => {});
+    };
+    window.addEventListener('focus', recheck);
+    document.addEventListener('visibilitychange', recheck);
+    return () => { window.removeEventListener('focus', recheck); document.removeEventListener('visibilitychange', recheck); };
+  }, [kwSource]);
+
   // The keyword list loads on its own (one database read, no search), so an employee sees the keywords and
   // their Build prompt buttons without pressing anything. Get keyword data (rank + terms) stays the admin's.
   useEffect(() => {
@@ -277,7 +295,7 @@ export default function SeoLabTab() {
     } catch {}
   }, [keywords, ranks, serps, terms, prompts, kwNotes]);
 
-  // Admin only, when today's Webshare data share is used up: 30 MB more for today (once a day; app/api/seolab/data-extra).
+  // Admin only, when today's Webshare data share is used up: 100 MB more for today (once a day; app/api/seolab/data-extra).
   async function addDataToday() {
     setExtraBusy(true);
     try {
@@ -342,6 +360,9 @@ export default function SeoLabTab() {
       toast(`Prompt ready for "${kw}": press Copy on its row`);
     } catch (e: any) {
       setLabPrompts((m) => ({ ...m, [kw]: { prompt: '', info: `Failed: ${e.message}` } }));
+      // Stopped by today's Webshare data share: the admin's "Add 100 MB for today" button shows (it showed only after
+      // a Get keyword data run that hit the cap, so a Build prompt stopped the same way had no way to add data).
+      if (/Webshare daily data cap/i.test(String(e?.message || ''))) setCapWhy(String(e.message));
       toast(`Lab brief failed for "${kw}": ${e.message}`);
     } finally {
       setLabBusy((s) => ({ ...s, [kw]: false }));
@@ -661,11 +682,11 @@ export default function SeoLabTab() {
               </div>
             </div>
           )}
-          {isAdmin && (atCap || status === 'paused') && (
+          {isAdmin && (atCap || status === 'paused' || /Webshare daily data cap/i.test(capWhy)) && (
             <div className="flex flex-wrap items-center gap-2">
               <p className="min-w-0 flex-1 text-sm text-muted-foreground">{capText(capWhy) || <>Today&apos;s search budget is used up. Finished keywords are kept; the rest continue on the next run.</>}</p>
               {/Webshare daily data cap/i.test(capWhy) && (
-                <Button size="sm" variant="outline" disabled={extraBusy} onClick={addDataToday}>{extraBusy ? 'Adding…' : 'Add 30 MB for today'}</Button>
+                <Button size="sm" variant="outline" disabled={extraBusy} onClick={addDataToday}>{extraBusy ? 'Adding…' : 'Add 100 MB for today'}</Button>
               )}
             </div>
           )}

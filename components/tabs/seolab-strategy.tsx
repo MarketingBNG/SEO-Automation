@@ -99,8 +99,9 @@ export function LabStrategyCard() {
   // Whether a new lab strategy may be built: not while a saved one covers the coming days (one a month; the server
   // refuses it too). nextOn: the day the next one can be built.
   const [due, setDue] = useState<{ due: boolean; nextOn: string | null } | null>(null);
-  // 'production': the lab uses production's approved strategy and builds none (no Claude API call).
-  const [mode, setMode] = useState<{ mode: string; period: string | null } | null>(null);
+  // 'production': the lab uses this month's production strategy (approved, or pending review until it is) and builds
+  // none (no Claude API call). pending: the plan is still waiting for approval; the tag goes once it is approved.
+  const [mode, setMode] = useState<{ mode: string; period: string | null; pending: boolean } | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const load = async () => {
@@ -109,7 +110,7 @@ export function LabStrategyCard() {
       setJob(j.job);
       setLatest(j.latest);
       if (j.due) setDue(j.due);
-      setMode({ mode: j.mode || 'lab', period: j.production?.period ?? null });
+      setMode({ mode: j.mode || 'lab', period: j.production?.period ?? null, pending: !!j.production?.pending });
       return j.job as Job;
     } catch (e: any) {
       setNote(String(e?.message || e));
@@ -172,8 +173,12 @@ export function LabStrategyCard() {
       <CardContent className="space-y-4 text-sm">
         {mode?.mode === 'production' && (
           <p className="text-muted-foreground">
-            The lab uses production&apos;s approved strategy{mode.period ? ` (${mode.period})` : ''}, the same plan the team works from, so it builds none of its own and spends no Claude API credits.
-            {mode.period ? '' : ' No production strategy is approved yet.'}
+            {mode.period && mode.pending
+              ? <>The lab uses this month&apos;s production strategy ({mode.period}), which is <span className="font-medium text-amber-700 dark:text-amber-400">pending review, not approved yet</span>. Its keywords show now; the tag goes by itself once the strategy is approved.</>
+              : mode.period
+                ? <>The lab uses production&apos;s approved strategy ({mode.period}), the same plan the team works from.</>
+                : <>No production strategy yet: generate one on the Strategy page.</>}
+            {' '}The lab builds none of its own and spends no Claude API credits.
           </p>
         )}
         <div className={mode?.mode === 'production' ? 'hidden' : 'flex flex-wrap items-center gap-2'}>
