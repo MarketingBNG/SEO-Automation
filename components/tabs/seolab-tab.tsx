@@ -16,6 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { LabStrategyCard } from './seolab-strategy';
 import { useRole } from '@/hooks/use-role';
 import { StatusTag, type Tone } from '@/components/shared/status-dot';
+import { StatusBadge } from '@/components/shared/status-badge';
 
 type RankRow = { keyword: string; engine: string; position: number | null; url: string | null; checked: number; error?: string };
 type SerpDetail = {
@@ -1032,26 +1033,67 @@ function Ranked({ items, top, list = false }: { items: Item[]; top: number; list
   );
 }
 
+// Same look as the blog review screen (components/shared/blog-insights.tsx, "Keywords for this blog"):
+// a bold heading, one muted line on how to use it, then a table, chips or a bullet list.
 function PillarBox({ title, sub, empty, children }: { title: string; sub: string; empty: boolean; children: React.ReactNode }) {
   return (
-    <div className="min-w-0 space-y-3 rounded-lg border p-3 text-xs">
-      <div>
-        <p className="text-sm font-semibold">{title}</p>
-        <p className="text-muted-foreground">{sub}</p>
-      </div>
-      {empty ? <p className="text-muted-foreground">No data for this keyword in this run.</p> : children}
+    <div className="min-w-0 rounded-xl border bg-card p-4 text-card-foreground">
+      <strong>{title}</strong>
+      <p className="text-sm text-muted-foreground">{sub}</p>
+      {empty ? <p className="mt-4 text-sm text-muted-foreground">No data for this keyword in this run.</p> : children}
     </div>
   );
 }
 
-function BoxPart({ label, children }: { label: string; children: React.ReactNode }) {
+function BoxPart({ label, help, children }: { label: string; help?: string; children: React.ReactNode }) {
   return (
-    <div className="space-y-1.5">
-      <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
-      {children}
+    <div className="mt-4">
+      <div className="text-sm font-medium">{label}</div>
+      {help && <p className="mt-0.5 mb-1.5 text-sm text-muted-foreground">{help}</p>}
+      <div className={help ? '' : 'mt-1.5'}>{children}</div>
     </div>
   );
 }
+
+const td = 'px-3 py-2 align-top [overflow-wrap:anywhere]';
+const tdMuted = 'px-3 py-2 align-top text-muted-foreground [overflow-wrap:anywhere]';
+
+// A table like the review screen's; long ones show the first rows and a "Show more" button.
+function LabTable({ head, rows, top = 10 }: { head: string[]; rows: React.ReactNode[][]; top?: number }) {
+  const [more, setMore] = useState(false);
+  if (!rows.length) return null;
+  const shown = more ? rows : rows.slice(0, top);
+  return (
+    <div className="space-y-1.5">
+      <div className="overflow-x-auto rounded-lg border">
+        <table className="w-full text-sm">
+          <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
+            <tr>{head.map((h, i) => <th key={i} className="px-3 py-2 font-medium whitespace-nowrap">{h}</th>)}</tr>
+          </thead>
+          <tbody className="divide-y">
+            {shown.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j} className={j === 0 ? td : tdMuted}>{c}</td>)}</tr>)}
+          </tbody>
+        </table>
+      </div>
+      {rows.length > top && (
+        <button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" onClick={() => setMore((m) => !m)}>
+          {more ? 'Show less' : `Show ${rows.length - top} more`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+const Chips = ({ items, tone = 'pending' }: { items: { key: string; text: string; tone?: string }[]; tone?: string }) =>
+  items.length ? (
+    <div className="flex flex-wrap gap-1.5">
+      {items.map((x) => <StatusBadge key={x.key} status={x.tone || tone} className="h-auto py-0.5 whitespace-normal">{x.text}</StatusBadge>)}
+    </div>
+  ) : null;
+
+const Bullets = ({ items }: { items: { key: string; node: React.ReactNode }[] }) => (
+  <ul className="list-disc pl-5 text-sm [overflow-wrap:anywhere]">{items.map((x) => <li key={x.key}>{x.node}</li>)}</ul>
+);
 
 const byNum = <T,>(f: (x: T) => number | null | undefined, asc = false) => (a: T, b: T) => {
   const x = f(a);
@@ -1062,127 +1104,152 @@ const byNum = <T,>(f: (x: T) => number | null | undefined, asc = false) => (a: T
   return asc ? x - y : y - x;
 };
 
+const shortUrl = (u: string) => String(u || '').replace(/^https?:\/\/(www\.)?usaindiacfo\.com/, '') || '/';
+
 function LabPillars({ s }: { s: LabSections }) {
   const { seo, aeo, geo, sxo } = s;
   const rankText = (r: number | null, where: string) => (r === null ? null : r ? `#${r} in ${where}` : `not in ${where} top results`);
   const ranks = [rankText(seo.ourRank.us, 'US'), rankText(seo.ourRank.india, 'India')].filter(Boolean).join(' · ');
   const hl = s.headline;
   return (
-    <div className="grid gap-3 md:grid-cols-2">
+    <div className="space-y-3">
       {hl && (
-        <div className="md:col-span-2">
-          <PillarBox title="Blog headline" sub="Terms the title must use (from the titles ranking now)" empty={false}>
-            <BoxPart label="Must use">
-              <Ranked top={1} items={[{ key: `kw:${hl.primary}`, text: hl.primary, note: 'primary keyword' }]} />
-              <p className="text-muted-foreground">{hl.rule}</p>
-            </BoxPart>
-            <BoxPart label="Terms the top titles share">
-              {hl.mustUse.length ? (
-                <Ranked
-                  top={5}
-                  items={[...hl.mustUse].sort(byNum((t) => t.titles)).map((t) => ({ key: t.term, text: t.term, note: `${t.titles}/${t.of} titles${t.inKeyword ? ' · in keyword' : ''}` }))}
-                />
-              ) : (
-                <p className="text-muted-foreground">Not enough top titles in this run to compare.</p>
-              )}
-            </BoxPart>
-            {hl.topTitles.length > 0 && (
-              <BoxPart label={`Titles ranking now (${hl.topTitles.length})`}>
-                <Ranked list top={3} items={hl.topTitles.map((t, i) => ({ key: `${i}`, text: t }))} />
-              </BoxPart>
+        <PillarBox title="Blog headline" sub="Terms the title must use (from the titles ranking now)" empty={false}>
+          <BoxPart label="Must use" help={hl.rule}>
+            <div className="flex flex-wrap items-center gap-2">
+              <strong>{hl.primary}</strong>
+              <span className="text-sm text-muted-foreground">primary keyword</span>
+            </div>
+          </BoxPart>
+          <BoxPart label="Terms the top titles share" help="Words most of the titles ranking now use. Put the common ones in the title where they read naturally.">
+            {hl.mustUse.length ? (
+              <LabTable
+                head={['Term', 'Top titles using it', 'In the keyword']}
+                rows={[...hl.mustUse].sort(byNum((t) => t.titles)).map((t) => [t.term, `${t.titles} of ${t.of}`, t.inKeyword ? 'Yes' : '-'])}
+              />
+            ) : (
+              <p className="text-sm text-muted-foreground">Not enough top titles in this run to compare.</p>
             )}
-          </PillarBox>
-        </div>
+          </BoxPart>
+          {hl.topTitles.length > 0 && (
+            <BoxPart label={`Titles ranking now (${hl.topTitles.length})`}>
+              <Bullets items={hl.topTitles.map((t, i) => ({ key: `${i}`, node: t }))} />
+            </BoxPart>
+          )}
+        </PillarBox>
       )}
 
       <PillarBox title="SEO" sub="Rankings and search traffic (the classic Google results)" empty={false}>
-        <BoxPart label="Primary keyword">
-          <Ranked top={1} items={[{ key: seo.primary, text: seo.primary }]} />
-          {seo.placement && <p className="text-muted-foreground">{seo.placement}</p>}
+        <BoxPart label="Primary keyword" help={seo.placement || undefined}>
+          <strong>{seo.primary}</strong>
         </BoxPart>
-        {seo.terms.length > 0 && (
-          <BoxPart label={`Coverage terms (priority ${Math.min(12, seo.terms.length)} of ${seo.terms.length})`}>
-            <Ranked top={12} items={seo.terms.map((t) => ({ key: t.term, text: t.term, note: range(t.min, t.max) || undefined }))} />
-          </BoxPart>
-        )}
         {seo.secondary.length > 0 && (
-          <BoxPart label="Secondary keywords">
-            <Ranked top={3} items={[...seo.secondary].sort(byNum((k) => k.volume)).map((k) => ({ key: k.keyword, text: k.keyword, note: k.volume ? `${k.volume}/mo` : undefined }))} />
-          </BoxPart>
-        )}
-        {seo.tracked.length > 0 && (
-          <BoxPart label="Tracked in SE Ranking">
-            <Ranked top={3} items={[...seo.tracked].sort(byNum((k) => k.position || null, true)).map((k) => ({ key: k.keyword, text: k.keyword, note: k.position ? `#${k.position}` : undefined }))} />
+          <BoxPart
+            label={`Secondary keywords (${seo.secondary.length})`}
+            help="Close variants with the same search intent. Use 3 to 6 of them in headings and body text where they read naturally. Near-identical searches are grouped, because Google treats them as one search and repeating each would be keyword stuffing."
+          >
+            <LabTable
+              head={['Keyword to use', 'Searches / month', 'Where to put it']}
+              rows={[...seo.secondary].sort(byNum((k) => k.volume)).map((k, i) => [
+                <>
+                  {k.keyword}
+                  {k.variants?.length > 0 && <div className="text-xs text-muted-foreground">same search: {k.variants.slice(0, 3).join(', ')}</div>}
+                </>,
+                k.volume ?? '-',
+                i < 3 ? 'A heading, plus the text under it' : 'Body text, once or twice',
+              ])}
+            />
           </BoxPart>
         )}
         {seo.related.length > 0 && (
-          <BoxPart label="Related searches">
-            <Ranked top={3} items={seo.related.map((k) => ({ key: k, text: k }))} />
+          <BoxPart label="Related searches (long-tail)" help='Google "Related searches". Natural long-tail wording: use the ones that fit in headings and body text.'>
+            <Chips items={seo.related.map((k) => ({ key: k, text: k }))} />
+          </BoxPart>
+        )}
+        {seo.terms.length > 0 && (
+          <BoxPart label={`Coverage terms (${seo.terms.length})`} help="Terms the top-ranking pages use, most important first. Use them where they fit naturally; never force a term or stuff it to hit a count.">
+            <LabTable top={12} head={['Term', 'Top pages use']} rows={seo.terms.map((t) => [t.term, range(t.min, t.max) ? `${t.min ?? '-'}${t.max ? ` to ${t.max}` : '+'}` : '-'])} />
+          </BoxPart>
+        )}
+        {seo.tracked.length > 0 && (
+          <BoxPart label="Tracked in SE Ranking" help="Keywords we already track, with our current Google position.">
+            <LabTable head={['Keyword', 'Our position']} rows={[...seo.tracked].sort(byNum((k) => k.position || null, true)).map((k) => [k.keyword, k.position ? `#${k.position}` : '-'])} />
           </BoxPart>
         )}
         {seo.top.length > 0 && (
-          <BoxPart label={`Google top results${seo.market ? ` (${seo.market})` : ''}${ranks ? ` · usaindiacfo.com ${ranks}` : ''}`}>
-            <Ranked list top={3} items={seo.top.map((r) => ({ key: `${r.position}-${r.link}`, text: `${r.position}. ${r.title}`, note: r.link }))} />
+          <BoxPart
+            label={`Google top results${seo.market ? ` (${seo.market})` : ''}`}
+            help={ranks ? `usaindiacfo.com: ${ranks}.` : 'The pages ranking now for this keyword.'}
+          >
+            <LabTable
+              head={['#', 'Page']}
+              rows={seo.top.map((r) => [
+                r.position,
+                <>
+                  <span className="text-foreground">{r.title}</span>
+                  <div className="text-xs">{r.link}</div>
+                </>,
+              ])}
+            />
           </BoxPart>
         )}
       </PillarBox>
 
       <PillarBox title="AEO" sub="Answer engines: question searches, People Also Ask and FAQs" empty={!aeo.faq.length && !aeo.paa.length && !aeo.searched.length}>
         {aeo.faq.length > 0 && (
-          <BoxPart label="FAQ questions (planned)">
-            <Ranked list top={4} items={aeo.faq.map((q) => ({ key: q.question, text: q.question, note: q.source ? `(${q.source})` : undefined }))} />
+          <BoxPart label={`FAQ questions (${aeo.faq.length} planned)`} help="Real questions people ask. Use them as H2/H3 headings or FAQ questions and answer each in 40 to 60 words.">
+            <LabTable head={['Question', 'From']} rows={aeo.faq.map((q) => [q.question, q.source || '-'])} />
           </BoxPart>
         )}
         {aeo.paa.length > 0 && (
-          <BoxPart label="People also ask (Google)">
-            <Ranked list top={3} items={[...aeo.paa].sort(byNum((q) => q.markets.length)).map((q) => ({ key: q.question, text: q.question, note: q.markets.length ? `(${q.markets.join(', ')})` : undefined }))} />
+          <BoxPart label="People also ask (Google)" help="The questions Google shows under the results.">
+            <LabTable head={['Question', 'Shown in']} rows={[...aeo.paa].sort(byNum((q) => q.markets.length)).map((q) => [q.question, q.markets.length ? q.markets.join(', ') : '-'])} />
           </BoxPart>
         )}
         {aeo.searched.length > 0 && (
-          <BoxPart label="Questions people search (SE Ranking)">
-            <Ranked list top={3} items={[...aeo.searched].sort(byNum((q) => q.volume)).map((q) => ({ key: q.question, text: q.question, note: q.volume ? `${q.volume}/mo` : undefined }))} />
+          <BoxPart label="Questions people search (SE Ranking)" help="Question searches with their monthly search volume.">
+            <LabTable head={['Question', 'Searches / month']} rows={[...aeo.searched].sort(byNum((q) => q.volume)).map((q) => [q.question, q.volume ?? '-'])} />
           </BoxPart>
         )}
       </PillarBox>
 
       <PillarBox title="GEO" sub="Generative AI: AI Overviews and answers from ChatGPT, Gemini and others" empty={!geo.overview && !geo.facts.length}>
         {geo.overview && geo.overview.points.length > 0 && (
-          <BoxPart label="Google AI Overview points (cover each, more accurately)">
-            <Ranked list top={3} items={geo.overview.points.map((pt, i) => ({ key: `${i}`, text: pt }))} />
+          <BoxPart label="Google AI Overview points" help="Cover each point, more accurately and with a source.">
+            <Bullets items={geo.overview.points.map((pt, i) => ({ key: `${i}`, node: pt }))} />
           </BoxPart>
         )}
         {geo.overview && geo.overview.cited.length > 0 && (
-          <BoxPart label="Sites the AI Overview cites">
-            <Ranked top={5} items={geo.overview.cited.map((h) => ({ key: h, text: h }))} />
-            <p className="text-muted-foreground">{geo.overview.citesUs ? 'It already cites usaindiacfo.com.' : 'It does not cite usaindiacfo.com yet.'}</p>
+          <BoxPart label="Sites the AI Overview cites" help={geo.overview.citesUs ? 'It already cites usaindiacfo.com.' : 'It does not cite usaindiacfo.com yet.'}>
+            <Chips items={geo.overview.cited.map((h) => ({ key: h, text: h, tone: /usaindiacfo\.com/i.test(h) ? 'approved' : 'pending' }))} />
           </BoxPart>
         )}
         {geo.facts.length > 0 && (
-          <BoxPart label={`Verified facts to reuse (${geo.facts.length})`}>
-            <Ranked list top={3} items={geo.facts.map((f, i) => ({ key: `${i}`, text: f.claim, note: f.source }))} />
+          <BoxPart label={`Facts Register (${geo.facts.length})`} help="Verified facts to reuse; check each hard claim before approving.">
+            <LabTable head={['Claim', 'Source']} rows={geo.facts.map((f) => [f.claim, f.source || '-'])} />
           </BoxPart>
         )}
       </PillarBox>
 
       <PillarBox title="SXO" sub="Search experience: whether visits from search engage, convert and find the page easy to use" empty={false}>
-        <BoxPart label="Length target">
-          <p className="text-sm">{sxo.length ? `${sxo.length.min}-${sxo.length.max} words (top pages median ${sxo.length.median})` : <span className="text-xs text-muted-foreground">No length target this run.</span>}</p>
+        <BoxPart label="Length target" help="Cut anything that does not help the reader.">
+          <p className="text-sm">{sxo.length ? `${sxo.length.min}-${sxo.length.max} words (the pages ranking now use about ${sxo.length.median})` : <span className="text-muted-foreground">No length target this run.</span>}</p>
         </BoxPart>
-        <BoxPart label="Call to action">
-          <p className="text-sm font-medium">{sxo.cta.service}</p>
-          {sxo.cta.text && <p className="text-muted-foreground">{sxo.cta.text}</p>}
+        <BoxPart label="Call to action" help={sxo.cta.text || undefined}>
+          <strong className="text-sm">{sxo.cta.service}</strong>
         </BoxPart>
         {sxo.internalLinks.length > 0 && (
-          <BoxPart label={`Internal links (${sxo.internalLinks.length})`}>
-            <Ranked list top={3} items={sxo.internalLinks.map((l) => ({ key: l.url, text: l.title, note: l.url }))} />
+          <BoxPart label={`Internal links (${sxo.internalLinks.length})`} help="Existing posts and service pages. Include the ones that are genuinely relevant, with descriptive anchor text.">
+            <LabTable head={['Page', 'Address']} rows={sxo.internalLinks.map((l) => [l.title, shortUrl(l.url)])} />
           </BoxPart>
         )}
         {sxo.ownPages.length > 0 && (
-          <BoxPart label="Our pages already ranking (avoid a near-duplicate)">
-            <Ranked
-              list
-              top={3}
-              items={[...sxo.ownPages].sort(byNum((o) => o.impressions)).map((o) => ({ key: `${o.query}-${o.url}`, text: `"${o.query}"`, note: `${o.url} (position ${o.position}, ${o.impressions} impressions)` }))}
+          <BoxPart label="Our pages already showing for these searches" help="Do not write a near-copy of these: cover a different angle and link to the relevant one.">
+            <Bullets
+              items={[...sxo.ownPages].sort(byNum((o) => o.impressions)).map((o) => ({
+                key: `${o.query}-${o.url}`,
+                node: <>&quot;{o.query}&quot; at position {o.position} on {shortUrl(o.url)} ({o.impressions} impressions)</>,
+              }))}
             />
           </BoxPart>
         )}

@@ -22,6 +22,10 @@ export type RawTerm = {
   target_range?: { min: number; max: number } | null;
   pages?: number;
   avg?: number;
+  headings?: number; // pages using the term in a heading (lib/openserp/terms.ts buildTerms)
+  background?: number; // share (0-1) of OTHER topics' pages using the term: high means a general word, not this topic's
+  nounPhrase?: boolean; // the term is a noun phrase (a thing: "business bank account"), not a verb fragment ("need an ein")
+  semantic?: number; // 0-1 closeness of the term's meaning to the topic (a local embedding model)
 };
 
 // What the code downstream consumes. Keep these in step with the slices they mirror.
@@ -56,7 +60,10 @@ const GENERIC = new Set(('year years time times goes go going get gets make make
   // Prod, "irs ein application" (28 Dec): "must", "assigned", "purposes", "entities", "address", "tax" took slots.
   'must assigned assign purpose purposes entity entities address addresses tax taxes form forms provide provided ' +
   'following below above name names date dates apply applies applied may allow allows allowed issue issued ' +
-  'receive received request requested question questions answer answers check checks free online page site').split(/\s+/));
+  'receive received request requested question questions answer answers check checks free online page site ' +
+  // Comparison test vs Surfer (29 Dec 2026, ITIN / EIN): these took writer slots from "certified acceptance agent".
+  'no yes prepare prepared file files filed filing filings document documents processing applicant applicants ' +
+  'application applications return returns responsible get gets getting').split(/\s+/));
 const FURNITURE_SET = new Set(FURNITURE);
 
 // A term is furniture when it is one of the phrases above, or is built only out of their words.
@@ -81,6 +88,8 @@ export type SelectOptions = {
   totalPages?: number; // how many ranking pages the clone read, for the coverage share
   maxSingleWord?: number; // ceiling on one-word terms, so the list is not all unigrams
   keepFurniture?: boolean; // escape hatch for inspecting what was dropped
+  weights?: Partial<Weights>; // scoring weights (tuning against Surfer's lists)
+  dropTruncated?: boolean; // drop a phrase that is only a cut-off piece of a longer one used just as much (default true)
 };
 
 export type SelectedTerm = RawTerm & { score: number };
@@ -95,14 +104,24 @@ export type SelectResult = {
 // writer has to cover, while a term used 20 times on one page is that page's habit. Frequency
 // still counts, through a log so a single heavy page cannot dominate, and a phrase that carries
 // the keyword gets a small lift because those are the ones a reader scans for.
-function scoreTerm(t: RawTerm, totalPages: number, keywordWords: string[]): number {
+export type Weights = { coverage: number; heading: number; len2: number; len3: number; len4: number; freq: number; freqCap: number; keyword: number; specific: number; noun: number; semantic: number; single?: number };
+// single: a one-word term ranks after the phrases. Surfer's top 30 are almost all 2-4 word phrases ("ein" is 127th in its
+// EIN list, "fbar" 136th); ranking single words first kept its phrases out. Tested on Surfer's own 10 pages for 5 keywords
+// (29 Dec 2026): Surfer top-30 terms found 71 -> 79 of 150, our 40 in Surfer's recommended list 103 -> 119 of 200.
+export const DEFAULT_WEIGHTS: Weights = { coverage: 1, heading: 0, len2: 0.18, len3: 0.26, len4: 0.26, freq: 0.25, freqCap: 0.35, keyword: 0.12, specific: 0, noun: 0, semantic: 0, single: 1 };
+function scoreTerm(t: RawTerm, totalPages: number, keywordWords: string[], W: Weights = DEFAULT_WEIGHTS): number {
   const pages = t.pages ?? 1;
   const coverage = totalPages > 0 ? Math.min(1, pages / totalPages) : 0.5;
+  const heading = totalPages > 0 ? Math.min(1, (t.headings ?? 0) / totalPages) : 0;
   const w = words(t.term);
-  const lengthBonus = w.length === 1 ? 0 : w.length === 2 ? 0.18 : 0.26;
-  const freq = Math.log1p(Math.max(0, t.avg ?? 0)) / 4; // tapers off fast
-  const carriesKeyword = keywordWords.length > 0 && keywordWords.some((k) => w.includes(k)) ? 0.12 : 0;
-  return coverage + lengthBonus + Math.min(0.35, freq) + carriesKeyword;
+  const lengthBonus = w.length === 1 ? -(W.single ?? 0) : w.length === 2 ? W.len2 : w.length === 3 ? W.len3 : W.len4;
+  // Topic specificity: used on this topic's pages much more than on other topics' pages (a TF-IDF-like signal).
+  const specific = t.background == null ? 0 : Math.max(0, coverage - t.background) * W.specific;
+  const freq = Math.log1p(Math.max(0, t.avg ?? 0)) * W.freq; // tapers off fast
+  const carriesKeyword = keywordWords.length > 0 && keywordWords.some((k) => w.includes(k)) ? W.keyword : 0;
+  const noun = t.nounPhrase ? W.noun : 0;
+  const semantic = (t.semantic ?? 0) * W.semantic;
+  return coverage * W.coverage + heading * W.heading + lengthBonus + Math.min(W.freqCap, freq) + carriesKeyword + specific + noun + semantic;
 }
 
 // Narrows the clone's pool to the terms the code needs, in the clone's own output shape.
@@ -111,7 +130,9 @@ export function selectTerms(raw: RawTerm[] | null | undefined, options: SelectOp
     limit = PLAN_TERMS,
     keyword = '',
     totalPages = 0,
-    maxSingleWord = Math.max(4, Math.round(limit * 0.35)),
+    // One-word terms are at most a fifth of the list: Surfer's lists are mostly phrases, and single words crowded out
+    // phrases the top pages share (comparison test, 29 Dec 2026).
+    maxSingleWord = Math.max(4, Math.round(limit * 0.2)),
     keepFurniture = false,
   } = options;
 
@@ -146,8 +167,18 @@ export function selectTerms(raw: RawTerm[] | null | undefined, options: SelectOp
     return true;
   });
 
-  const ranked = survivors
-    .map((t) => ({ ...t, score: scoreTerm(t, pagesRead, keywordWords) }))
+  // A phrase that is only a cut-off piece of a longer one ("fbar and form" inside "fbar and form 8938", same pages,
+  // same use) is the same term cut short: it would take a slot and tell the writer nothing more.
+  const whole = options.dropTruncated === false ? survivors : survivors.filter((t) => {
+    if (words(t.term).length < 2) return true;
+    const inner = t.term.toLowerCase();
+    const cut = survivors.some((o) => containedIn(inner, o.term.toLowerCase()) && (o.pages ?? 0) >= (t.pages ?? 0) && (o.avg ?? 0) >= (t.avg ?? 0) * 0.9);
+    if (cut) dropped.contained++;
+    return !cut;
+  });
+
+  const ranked = whole
+    .map((t) => ({ ...t, score: scoreTerm(t, pagesRead, keywordWords, { ...DEFAULT_WEIGHTS, ...(options.weights || {}) }) }))
     .sort((a, b) => b.score - a.score || (b.pages ?? 0) - (a.pages ?? 0) || a.term.localeCompare(b.term));
 
   const kept: SelectedTerm[] = [];

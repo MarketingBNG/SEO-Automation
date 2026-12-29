@@ -24,13 +24,14 @@ const TTL_MS = 24 * 60 * 60 * 1000;
 const istDay = (d: Date | string | number) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
 // The SERP features of the (already cached) search, shaped like SerpHouse's live search result.
-function serpDetail(r: { results: { rank: number; title: string; url: string; domain: string; snippet?: string }[]; features?: Feature[] } | undefined) {
+function serpDetail(r: { results: { rank: number; title: string; url: string; domain: string; snippet?: string; displayUrl?: string }[]; features?: Feature[] } | undefined) {
   if (!r) return null;
   const f = r.features || [];
   const of = (...types: string[]) => f.filter((x) => types.includes(x.type));
   const ai = of('ai_summary')[0];
   return {
-    organic: r.results.slice(0, 10).map((x) => ({ position: x.rank, title: x.title, url: x.url, domain: x.domain, snippet: x.snippet || '' })),
+    // displayUrl: Google's breadcrumb, kept so the terms clone can find the page behind an opaque /goto link.
+    organic: r.results.slice(0, 10).map((x) => ({ position: x.rank, title: x.title, url: x.url, domain: x.domain, snippet: x.snippet || '', ...(x.displayUrl ? { displayUrl: x.displayUrl } : {}) })),
     peopleAlsoAsk: of('people_also_ask', 'related_questions')
       .flatMap((x) => (x.items || []).map((i) => ({ question: (i.title || '').trim(), answer: i.text || '' })))
       .filter((p) => p.question),

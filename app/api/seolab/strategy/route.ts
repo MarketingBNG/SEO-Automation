@@ -5,7 +5,8 @@
 // never in production's strategy tables. The Claude call costs API credits like production's strategy (feature
 // 'seolab-strategy' on the AI credits page); in Testing mode it waits in the queue for Claude Code instead.
 import { NextResponse } from 'next/server';
-import { buildLabStrategy, latestLabStrategy, labStrategyDue } from '@/lib/seolab/strategy/prompt';
+import { buildLabStrategy, latestLabStrategy, labStrategyDue, labStrategyMode } from '@/lib/seolab/strategy/prompt';
+import { prisma } from '@/lib/prisma';
 import { methodNotAllowed } from '../../_lib/http';
 
 export const runtime = 'nodejs';
@@ -19,7 +20,12 @@ const job = (): Job => (g.__seolabStrategyJob ||= { running: false, stage: '', p
 export async function GET() {
   const latest = await latestLabStrategy().catch(() => null);
   const due = await labStrategyDue().catch(() => null);
-  return NextResponse.json({ job: job(), latest, due });
+  const mode = labStrategyMode();
+  // Production mode: which approved production strategy the lab's writer and keyword list use.
+  const production = mode === 'production'
+    ? await prisma.seo_strategies.findFirst({ where: { status: 'approved', plan_json: { not: null } }, orderBy: { id: 'desc' }, select: { period: true } }).catch(() => null)
+    : null;
+  return NextResponse.json({ job: job(), latest, due, mode, production });
 }
 
 export async function POST(req: Request) {
@@ -30,6 +36,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ job: j });
   }
   if (j.running) return NextResponse.json({ job: j });
+  if (labStrategyMode() === 'production') return NextResponse.json({ error: 'The lab uses production\'s approved strategy (LAB_STRATEGY=production): no lab build, no Claude call.', job: j }, { status: 409 });
   // One build a month, as production: while a saved lab strategy covers the coming days, no new one is started, by
   // anyone (it would spend the Claude credits again). The next one is built on its due day (daily cron or this button).
   const due = await labStrategyDue();

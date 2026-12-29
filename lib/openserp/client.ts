@@ -21,6 +21,8 @@ export type SerpResult = {
   snippet: string;
   ad?: boolean;
   extracted?: { content?: string; error?: string };
+  // Google's breadcrumb ("https://www.irs.gov › businesses › …") when the link itself is an opaque /goto token.
+  displayUrl?: string;
 };
 
 export type Feature = { type: string; title?: string; text?: string; items?: { title?: string; text?: string; link?: string }[]; links?: { title?: string; url?: string }[] };
@@ -182,7 +184,7 @@ async function searchOnce(engine: Engine, text: string, o: SearchOpts = {}): Pro
         const isPaa = (r: any) => r.type === 'people_also_ask' || r.type === 'related_questions' || (typeof r.rank === 'number' && r.rank < 0);
         const paaRows = rows.filter(isPaa).filter((r) => String(r.title || '').trim());
         const all: SerpResult[] = rows.filter((r) => !isPaa(r)).map((r: any, i: number) => ({
-          rank: r.rank ?? r.position?.organic ?? i + 1, engine, title: r.title || '', url: r.url || '', domain: r.domain || hostOf(r.url || r.display_url), snippet: r.snippet || r.description || '', extracted: r.extracted,
+          rank: r.rank ?? r.position?.organic ?? i + 1, engine, title: r.title || '', url: r.url || '', domain: r.domain || hostOf(r.url || r.display_url), snippet: r.snippet || r.description || '', extracted: r.extracted, displayUrl: r.display_url || undefined,
           ad: r.ad === true || r.type === 'ad',
         }));
         const results = all.filter((r) => !r.ad), ads = all.filter((r) => r.ad);

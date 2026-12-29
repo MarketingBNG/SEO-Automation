@@ -169,7 +169,16 @@ function dropZohoPlan(plan: any) {
   return plan;
 }
 
+// Which strategy the lab uses. 'production' (the default, 29 Dec 2026): production's approved strategy, the same plan
+// the team works from, and no lab build, so the lab spends no Claude API credits at all (its only Claude call was this
+// build). Production's strategy reads Google and terms through lib/serphouse.ts and lib/surfer.ts, which the backup
+// switch (lib/serpProvider.ts) hands to the clones, so it keeps working if SERPHouse or Surfer is dropped.
+// LAB_STRATEGY=lab brings back the lab's own monthly build.
+export const labStrategyMode = (): 'production' | 'lab' => ((process.env.LAB_STRATEGY || 'production').trim().toLowerCase() === 'lab' ? 'lab' : 'production');
+
 export async function latestLabStrategy() {
+  // Production mode: no lab plan, so the writer and the keyword list take production's approved strategy (their fallback).
+  if (labStrategyMode() === 'production') return null;
   const keys = await kvKeys('strategy:');
   if (!keys.length) return null;
   const latest = (await kvGet<any>(keys[keys.length - 1]))?.value ?? null;
@@ -191,6 +200,7 @@ export async function latestLabStrategy() {
 // nextOn: the first day a new one is due (3 days before the saved one ends). Until then nothing builds one: not the
 // daily cron (scripts/seolab-daily.ts) and not the Build button (app/api/seolab/strategy refuses it).
 export async function labStrategyDue(now = new Date()): Promise<{ due: boolean; covering: string | null; nextOn: string | null }> {
+  if (labStrategyMode() === 'production') return { due: false, covering: 'production strategy', nextOn: null };
   const soon = new Date(now.getTime() + 3 * 86400000).toISOString().slice(0, 10);
   for (const k of await kvKeys('strategy:')) {
     const s = (await kvGet<any>(k))?.value;
@@ -209,6 +219,7 @@ const FEATURE = 'seolab-strategy';
 
 // Production generateStrategy, step for step, with the clone in SERPHouse's and Surfer's place.
 export async function buildLabStrategy({ onProgress, signal }: { onProgress?: (label: string, pct: number) => void; signal?: AbortSignal } = {}) {
+  if (labStrategyMode() === 'production') throw new Error('The lab uses production\'s approved strategy (LAB_STRATEGY=production), so it builds none of its own and makes no Claude call. Set LAB_STRATEGY=lab to build one.');
   const window = strategyWindow();
   const scope = `seolab-strategy-${window.start}`;
   const result = await withReplay(scope, () => runLabStrategy(window, { onProgress, signal }));

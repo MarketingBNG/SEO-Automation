@@ -25,7 +25,7 @@ export async function GET() {
       fromLab = true;
     } else {
       s = await prisma.seo_strategies.findFirst({ where: { status: 'approved', plan_json: { not: null } }, orderBy: { id: 'desc' } });
-      if (!s?.plan_json) return NextResponse.json({ error: 'No strategy yet: build the lab strategy first (Monthly strategy, Build strategy)' }, { status: 404 });
+      if (!s?.plan_json) return NextResponse.json({ error: 'No approved strategy yet: approve a strategy in production first (the SEO Lab uses the latest approved one)' }, { status: 404 });
       plan = JSON.parse(s.plan_json);
     }
     // Priority order, so that when the day's proxy data runs out the keywords that matter most are done:

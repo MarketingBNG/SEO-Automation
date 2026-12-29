@@ -4,6 +4,13 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 `main`. Format: `- (part) what changed and what it means for the work`, where the part is the one it
 affects most: writer, fact-check, ops, seo, publisher, social.
 
+## 2026-12-29
+- (seo) SEO Lab strategy: the lab uses production's latest approved strategy for its keyword list and writer prompts and builds none of its own, so the SEO Lab spends no Claude API credits. LAB_STRATEGY=lab on Coolify brings back the lab's own monthly strategy. With no approved strategy, the keywords page says to approve one in production.
+- (seo) SEO Lab coverage terms (the Surfer clone) come closer to Surfer's list: numbers after Form or Section are kept ("form 8938"), single letters inside a phrase too ("c corporation"), "U.S." is read as one word, and spellings of one term count as one ("itin application" and "itin applications"). Phrases rank before single words, and a cut-off piece of a longer phrase is dropped. On Surfer's own pages for 5 keywords, Surfer's top-30 terms found went from 70 to 79 of 150. Saved terms are rebuilt once, which uses a little Webshare data per keyword.
+- (seo) SEO Lab coverage terms read up to 10 ranking pages, leave out offer small print, legal lines and link menus, and use a page only when it is about the keyword. A Google result that gives only a google.com link is traced to the real page through the address Google shows and the site's own sitemap, without opening the Google link.
+- (seo) SEO Lab prompt: the SEO, GEO and other boxes use the same layout as the blog review screen.
+- (seo) OpenSerp (the SEO Lab's Google search, a separate Coolify app): searches look more like a normal Chrome browser, so Google shows fewer captchas. In a test on 29 Dec the old version got a captcha on 6 of 6 tries; the new one gave results on the first.
+
 ## 2026-12-28
 - (seo) SEO Lab Rebuild now builds a new prompt: it asks the server to start over (before, it returned the prompt kept for 30 hours, in under a second). "Data used" shows when the prompt was built.
 - (seo) SEO Lab prompt cleanup, for every keyword: coverage-term phrases stop at table cells, lines and sentence ends ("fee-based yes yes" and "certificates these must" are gone; saved terms are rebuilt once); the live post's "must keep" list leaves out widgets such as "From our Insights", "Schedule a call" and link lists; the ranking pages' headings come from each page's main content, one site counts once and its menu ("File", "Refunds", "Report Fraud") and lists of US states are left out; SE Ranking related searches and questions must be on the keyword's topic ("its", "itn number", "etin" no longer appear for "itin services").

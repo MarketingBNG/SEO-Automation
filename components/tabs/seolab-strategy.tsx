@@ -99,6 +99,8 @@ export function LabStrategyCard() {
   // Whether a new lab strategy may be built: not while a saved one covers the coming days (one a month; the server
   // refuses it too). nextOn: the day the next one can be built.
   const [due, setDue] = useState<{ due: boolean; nextOn: string | null } | null>(null);
+  // 'production': the lab uses production's approved strategy and builds none (no Claude API call).
+  const [mode, setMode] = useState<{ mode: string; period: string | null } | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const load = async () => {
@@ -107,6 +109,7 @@ export function LabStrategyCard() {
       setJob(j.job);
       setLatest(j.latest);
       if (j.due) setDue(j.due);
+      setMode({ mode: j.mode || 'lab', period: j.production?.period ?? null });
       return j.job as Job;
     } catch (e: any) {
       setNote(String(e?.message || e));
@@ -167,7 +170,13 @@ export function LabStrategyCard() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
-        <div className="flex flex-wrap items-center gap-2">
+        {mode?.mode === 'production' && (
+          <p className="text-muted-foreground">
+            The lab uses production&apos;s approved strategy{mode.period ? ` (${mode.period})` : ''}, the same plan the team works from, so it builds none of its own and spends no Claude API credits.
+            {mode.period ? '' : ' No production strategy is approved yet.'}
+          </p>
+        )}
+        <div className={mode?.mode === 'production' ? 'hidden' : 'flex flex-wrap items-center gap-2'}>
           {isAdmin && (running || !due || due.due) && <Button disabled={running} onClick={build}>{running ? 'Building…' : latest?.plan ? 'Build again' : 'Build strategy'}</Button>}
           {isAdmin && !running && due && !due.due && due.nextOn && (
             <span className="text-xs text-muted-foreground">Next strategy: {new Date(`${due.nextOn}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })} (built by itself)</span>

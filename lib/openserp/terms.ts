@@ -3,29 +3,64 @@
 // so lib/researchBrief.ts and lib/blogKeywords.ts can switch over without changes.
 import { searchFirst, hostOf, googleAllowed, type SerpResult, type Engine } from './client';
 import { cacheGet, cachePut } from './guard';
+import { resolveByBreadcrumb } from './breadcrumb';
 
-const STOP = new Set(('a an and are as at be but by for from has have he her his i if in into is it its of on or our she so than that the their them then there these they this to was we were what when which who will with you your not can do does how more most also about up out all any been being just like may one only other over some such their very would should could').split(' '));
+const STOP = new Set(('a an and are as at be but by for from has have he her his i if in into is it its of on or our she so than that the their them then there these they this to was we were what when which who will with you your not can do does how more most also about up out all any been being just like may one only other over some such their very would should could ' +
+  // Contractions are stop words too: "you're" and "you'll" took places in the EIN list (29 Dec 2026).
+  "you're you'll you've you'd it's we're we'll we've they're they'll they've i'm i've i'll don't doesn't didn't can't won't isn't aren't wasn't there's that's what's here's let's").split(' '));
 
 export function tokens(text: string): string[] {
-  return text.toLowerCase().replace(/\[[^\]]*\]\([^)]*\)/g, ' ').replace(/https?:\/\/\S+/g, ' ').replace(/[^a-z0-9'\s-]/g, ' ').split(/\s+/).map((w) => w.replace(/^['-]+|['-]+$/g, '')).filter(Boolean);
+  // A markdown link keeps its text ("[Form W-7, Application for Individual Taxpayer Identification Number](url)" is page
+  // content; dropping it whole lost that term on irs.gov, 29 Dec 2026); an image's alt text and every URL go.
+  // "U.S." and "U.S.A." are one word ("us", "usa"), not the letters u and s; a curly apostrophe is a plain one, so
+  // "LLC’s" stays one word and leaves no stray "s".
+  return text.toLowerCase().replace(/!\[[^\]]*\]\([^)]*\)/g, ' ').replace(/\[([^\]]*)\]\([^)]*\)/g, ' $1 ').replace(/https?:\/\/\S+/g, ' ')
+    .replace(/[\u2018\u2019]/g, "'").replace(/\bu\.\s?s\.(\s?a\.)?/g, (m) => (/a\.$/.test(m) ? ' usa ' : ' us '))
+    .replace(/[^a-z0-9'\s-]/g, ' ').split(/\s+/).map((w) => w.replace(/^['-]+|['-]+$/g, '')).filter(Boolean);
 }
+
+// A number is part of a term only when it names something: "Form 8938", "Section 6038", "Schedule 3" (Surfer's FBAR
+// list has "form 8938", which the clone dropped with every other number; 29 Dec 2026). Elsewhere a number ("in 2025",
+// "step 1", "top 10") is dropped as before.
+const NUMBER_LABELS = new Set('form forms section sec schedule publication pub rule chapter article clause notice letter gstr itr cp'.split(' '));
+const wordOk = (g: string[], j: number) => {
+  const x = g[j];
+  if (/^\d+$/.test(x)) return j > 0 && NUMBER_LABELS.has(g[j - 1]);
+  // A single letter counts inside a phrase ("c corporation", "schedule c", "s corp": Surfer has "c corporation"), never alone.
+  if (x.length < 2) return g.length > 1 && x !== 'a' && x !== 'i';
+  return true;
+};
+
+// Two spellings of one term are one term: "form w-7" / "form w 7", "c-corporation" / "c corporation", "itin application"
+// / "itin applications", "need an ein" / "needs an ein". Each took its own writer slot and split its page count, so
+// neither reached the 30% rule on its own (comparison test, 29 Dec 2026).
+const singular = (w: string) => {
+  if (w.length <= 3 || !w.endsWith('s') || /(ss|us|is|'s)$/.test(w)) return w;
+  if (/(x|ch|sh|ss)es$/.test(w)) return w.slice(0, -2);
+  if (/ies$/.test(w) && w.length > 4) return `${w.slice(0, -3)}y`;
+  return w.slice(0, -1);
+};
+export const termKey = (term: string) => term.toLowerCase().replace(/-/g, ' ').split(/\s+/).filter(Boolean).map(singular).join(' ');
 
 // Where a phrase must stop: a table cell (markdown "|"), a line, a bullet, a sentence end, a dash used as a pause.
 // Without these, a table row "| Fee-based | Yes | Yes |" gave the term "fee-based yes yes" and two sentences glued
 // into "certificates these must" (SEO Lab ITIN prompt, 28 Dec 2026).
 const SEGMENT = /[|•·\n\r\t]+|[.!?;:](?=\s|$)|\s[-\u2013\u2014]\s/;
-export const segments = (text: string): string[] => String(text || '').split(SEGMENT).filter((x) => x && x.trim());
+// "U.S." is read as "US" before the text is cut at sentence ends, or "U.S. tax" was cut after "U.S" and left the term "u s".
+export const segments = (text: string): string[] => String(text || '').replace(/\b[Uu]\.\s?[Ss]\.(\s?[Aa]\.)?/g, (m) => (/a\.$/i.test(m) ? 'USA' : 'US')).split(SEGMENT).filter((x) => x && x.trim());
 
-// Counts 1-3 word phrases per page (a phrase never starts or ends on a stop word, never crosses a segment, and never
+// Counts 1-4 word phrases per page (a phrase never starts or ends on a stop word, never crosses a segment, and never
 // repeats a word: "yes yes").
 export function countTerms(text: string): Map<string, number> {
   const out = new Map<string, number>();
   for (const seg of segments(text)) {
     const w = tokens(seg);
-    for (let n = 1; n <= 3; n++) {
+    // Up to 4 words: Surfer's terms include "individual taxpayer identification number" and "federal income tax return",
+    // which a 3-word limit could never produce (comparison test, 29 Dec 2026).
+    for (let n = 1; n <= 4; n++) {
       for (let i = 0; i + n <= w.length; i++) {
         const g = w.slice(i, i + n);
-        if (STOP.has(g[0]) || STOP.has(g[n - 1]) || g.some((x) => x.length < 2 || /^\d+$/.test(x))) continue;
+        if (STOP.has(g[0]) || STOP.has(g[n - 1]) || g.some((_, j) => !wordOk(g, j))) continue;
         if (new Set(g).size < g.length) continue;
         const k = g.join(' ');
         out.set(k, (out.get(k) || 0) + 1);
@@ -35,29 +70,46 @@ export function countTerms(text: string): Map<string, number> {
   return out;
 }
 
-export type Term = { term: string; target_range: { min: number; max: number }; pages: number; avg: number };
+// headings: on how many pages the term is in a heading (a markdown # line); Surfer marks heading terms too, and they
+// rank high in its lists.
+export type Term = { term: string; target_range: { min: number; max: number }; pages: number; avg: number; headings?: number };
+const headingText = (text: string) => String(text || '').split(/\n+/).filter((l) => /^\s*#{1,6}\s/.test(l)).join('\n');
 
-// A term counts when at least `minPages` of the pages use it (40%, at least 2, but never more than the pages read, so
+// A term counts when at least `minPages` of the pages use it (30%, at least 2, but never more than the pages read, so
 // terms come even from one or two pages). The range is the 25th to 75th percentile of its counts on those pages.
-export function buildTerms(pageTexts: string[], { minPages = Math.min(pageTexts.length, Math.max(2, Math.ceil(pageTexts.length * 0.4))), top = 80 } = {}): Term[] {
-  const per = pageTexts.map(countTerms);
+export function buildTerms(pageTexts: string[], { minPages = Math.min(pageTexts.length, Math.max(2, Math.ceil(pageTexts.length * 0.3))), top = 300 } = {}): Term[] {
+  // Spellings of one term are counted together (termKey); the term is shown in its most used spelling.
+  const surfaces = new Map<string, Map<string, number>>();
+  const byKey = (m: Map<string, number>, track = false) => {
+    const out = new Map<string, number>();
+    m.forEach((c, k) => {
+      const key = termKey(k);
+      out.set(key, (out.get(key) || 0) + c);
+      if (track) { const s = surfaces.get(key) || new Map<string, number>(); s.set(k, (s.get(k) || 0) + c); surfaces.set(key, s); }
+    });
+    return out;
+  };
+  const per = pageTexts.map((t) => byKey(countTerms(t), true));
+  const perHead = pageTexts.map((t) => byKey(countTerms(headingText(t))));
   const all = new Set<string>();
   per.forEach((m) => m.forEach((_, k) => all.add(k)));
   const rows: Term[] = [];
-  for (const term of all) {
-    const counts = per.map((m) => m.get(term) || 0);
+  for (const key of all) {
+    const term = [...(surfaces.get(key) || new Map([[key, 1]]))].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0];
+    const counts = per.map((m) => m.get(key) || 0);
     const used = counts.filter((c) => c > 0).sort((a, b) => a - b);
     if (used.length < minPages) continue;
     const q = (p: number) => used[Math.min(used.length - 1, Math.floor(p * used.length))];
     const lo = q(0.25), hi = q(0.75);
-    rows.push({ term, target_range: { min: lo, max: Math.max(hi, lo) }, pages: used.length, avg: used.reduce((s, c) => s + c, 0) / pageTexts.length });
+    rows.push({ term, target_range: { min: lo, max: Math.max(hi, lo) }, pages: used.length, avg: used.reduce((s, c) => s + c, 0) / pageTexts.length, headings: perHead.filter((m) => m.has(key)).length });
   }
   // Longer phrases and wider use rank first; a one-word term already inside a kept phrase is dropped.
   rows.sort((a, b) => b.pages * b.term.split(' ').length - a.pages * a.term.split(' ').length || b.avg - a.avg);
   const kept: Term[] = [];
   for (const r of rows) {
     if (kept.length >= top) break;
-    if (r.term.split(' ').length === 1 && kept.some((k) => k.term.includes(r.term) && k.pages >= r.pages)) continue;
+    // Whole words only: "pan" is not inside "company registration" (a plain substring test dropped it).
+    if (r.term.split(' ').length === 1 && kept.some((k) => ` ${k.term} `.includes(` ${r.term} `) && k.pages >= r.pages)) continue;
     kept.push(r);
   }
   return kept;
@@ -204,90 +256,170 @@ export const isEngineLink = (u: string) => /(^|\.)(google\.[a-z.]+|bing\.com|duc
 
 const MEDIA_HOST = /(^|\.)(google|bing|duckduckgo|youtube|pinterest|facebook|instagram|reddit|quora|wikipedia)\./i;
 
+// How many ranking pages a keyword's terms are built from. Surfer reads about 10 of Google's top pages; with 1 or 2
+// pages every phrase of one site passes the "used on 40% of pages" rule, so one H&R Block offer page gave the ITIN
+// terms "no cash value" and "void if transferred" (comparison test, 29 Dec 2026: 0 of Surfer's top 30 terms).
+// LAB_TERMS_PAGES, 3 to 10.
+export const termsPages = () => Math.min(10, Math.max(3, Number(process.env.LAB_TERMS_PAGES) || 10));
+// Below this many readable pages, one more Google page (results 11-20) is read before the terms are built.
+const MIN_GOOD_PAGES = 6;
+// At most this many pages from one site, so one site's template text cannot pass the 40% rule on its own.
+const PER_SITE = 2;
+// Fewer pages than this and the terms are marked low quality (quality: 'low').
+const LOW_QUALITY_BELOW = 4;
+
+// Legal small print and promotions: offer terms, disclaimers, cookie and copyright lines. They sit inside the page
+// body (outside <footer>), so htmlToText keeps them, and on a page whose main text is drawn by script they are all
+// that is left. A line with one strong sign, or two weak ones, is dropped before the terms are counted.
+const LEGAL_STRONG = /\b(terms (and|&) conditions|void where prohibited|restrictions (may )?apply|no cash value|not valid (with|in|for)|offer (is )?(valid|expires|ends|good)|valid (only )?(at|for) (participating|new)|participating (locations|offices)|reserves? the right|all rights reserved|copyright|cookies?|privacy (policy|notice)|unsubscribe|promo(tion(al)?)? code|coupon|limited[- ]time|see (offer )?details|member fdic|subject to (change|approval|credit)|for (general )?informational purposes|does not (constitute|provide|create) (legal|tax|an attorney)|not (intended|meant) (as|to be) (legal|tax)|registered trademarks?|trademarks? of|affiliate (links?|commissions?)|advertis(ement|ing disclosure)|refer(ral)? (a friend|bonus)|new clients? only|terms of (use|service))\b|©/i;
+// Promotion words only: tax words such as refund, eligible, valid, expired and cancel are normal on these topics (an
+// ITIN page says "refund" and "eligible" in one line), so they are not signs here.
+const LEGAL_WEAK = /\b(offer|offers|participating|discount|discounts|promotion|promotional|redeem|redeemed|coupon|prohibited|pathward|emerald|disbursed|waived|cashback|voucher)\b/gi;
+export function cleanPageText(text: string): string {
+  return String(text || '')
+    .split(/\n+/)
+    .filter((line) => {
+      const l = line.trim();
+      if (!l) return false;
+      if (LEGAL_STRONG.test(l)) return false;
+      if ((l.match(LEGAL_WEAK) || []).length >= 2) return false;
+      // A menu line: only links, each a short label ("Home", "Our services"). A link with a real sentence or title as its
+      // text is content and stays.
+      const anchors = [...l.matchAll(/(?<!!)\[([^\]]*)\]\([^)]*\)/g)].map((m) => m[1].trim());
+      const bare = l.replace(/!?\[[^\]]*\]\([^)]*\)/g, ' ').replace(/https?:\/\/\S+/g, ' ').replace(/[*#>|,\-\s]+/g, ' ').trim();
+      if (bare.split(/\s+/).filter(Boolean).length < 2 && (anchors.length ? anchors.every((a) => a.split(/\s+/).filter(Boolean).length <= 3) : /https?:\/\//.test(l))) return false;
+      return true;
+    })
+    .join('\n');
+}
+
+// Keyword words that do not decide what a page is about ("itin services": a page on ITINs that never says "services"
+// is still about the keyword, so irs.gov's ITIN page counts). The other words must be on the page.
+const LOOSE = new Set('services service online best free guide process application applications apply filing file requirements requirement fees fee cost costs price prices near list top checklist how step steps'.split(' '));
+const stem = (w: string) => (w.length > 3 ? w.replace(/ies$/, 'y').replace(/s$/, '') : w);
+export function aboutKeyword(keyword: string, title: string, text: string): boolean {
+  const all = `${title || ''} ${text || ''}`;
+  if (!namesPlaces(keyword, all)) return false;
+  const kw = tokens(keyword).filter((w) => !STOP.has(w) && w.length > 1 && !PLACES[w]);
+  const core = kw.filter((w) => !LOOSE.has(w));
+  const need = core.length ? core : kw;
+  if (!need.length) return true;
+  const have = new Set(tokens(all).map(stem));
+  return need.filter((w) => have.has(stem(w))).length / need.length >= (core.length ? 0.67 : 0.6);
+}
+
 // Terms change slowly (they come from competitors' pages), so a keyword's terms are kept for 30 days
 // (LAB_TERMS_CACHE_DAYS). Within that time asking again costs no search and no proxy data.
 const termsCacheHours = () => Math.max(1, Number(process.env.LAB_TERMS_CACHE_DAYS) || 30) * 24;
-// v2 (28 Dec 2026): terms built before phrases stopped at cells, lines and sentence ends are not reused.
-const termsCacheKey = (keyword: string, region: string, n: number) => ({ terms: keyword.toLowerCase().trim(), region, n, v: 2 });
+// v4 (29 Dec 2026): up to 10 pages, legal and promo lines removed, Google /goto results found by breadcrumb; older
+// terms (built from 1-5 uncleaned pages) are not reused.
+// v9 (29 Dec 2026): numbers after Form/Section, single letters ("c corporation"), U.S., and spellings merged; v8 pools are rebuilt.
+const termsCacheKey = (keyword: string, region: string, n: number) => ({ terms: keyword.toLowerCase().trim(), region, n, v: 9 });
 // True when the keyword's terms are still kept (fetched within the last 30 days): asking costs nothing.
 // Terms built from another engine's results (Google refused that day) are kept 1 day, not 30: the next day's
 // Google page 1 (what the rank check reads) replaces them.
 async function keptTerms<T extends { basedOn?: string }>(key: unknown): Promise<T | null> {
   const v = await cacheGet<T>(key, termsCacheHours());
   if (v && v.basedOn && v.basedOn !== 'google' && !(await cacheGet<T>(key, 24))) return null;
+  // A low-quality pool (fewer than LOW_QUALITY_BELOW pages read) is kept 1 day, so the next day can read more pages.
+  if (v && (v as any).quality === 'low' && !(await cacheGet<T>(key, 24))) return null;
   return v;
 }
 export async function hasKeptTerms(keyword: string, region = 'IN'): Promise<boolean> {
-  return (await keptTerms(termsCacheKey(keyword, region, 5))) !== null;
+  return (await keptTerms(termsCacheKey(keyword, region, termsPages()))) !== null;
 }
 
 export async function getTermsForKeyword(keyword: string, o: { pages?: number; region?: string } = {}) {
-  const n = Math.min(5, o.pages ?? 5);
-  const termsKey = termsCacheKey(keyword, o.region ?? 'IN', n);
+  const n = Math.min(termsPages(), o.pages ?? termsPages());
+  const region = o.region ?? 'IN';
+  const termsKey = termsCacheKey(keyword, region, n);
   const kept = await keptTerms<{ editorId: null; source: string; basedOn?: string; pages: string[]; terms: ReturnType<typeof buildTerms> }>(termsKey);
   if (kept) return kept;
-  // Keep only pages that really are about the keyword: not search engines or media sites, and the text must contain most of the keyword's words.
-  const kw = tokens(keyword).filter((w) => !STOP.has(w) && w.length > 1);
-  const relevant = (x: SerpResult) => {
-    if (MEDIA_HOST.test(x.domain)) return false;
-    const have = new Set(tokens(x.extracted!.content!));
-    if (!namesPlaces(keyword, `${x.title || ''} ${x.extracted!.content!}`)) return false;
-    return kw.length === 0 || kw.filter((w) => have.has(w)).length / kw.length >= 0.6;
-  };
-  const read = (r: { results: SerpResult[] }) => r.results.filter((x) => x.extracted?.content && !x.extracted.error && relevant(x));
-  // The search server sometimes answers with a results page for a different query, and its extractor cannot read
-  // every page. So pages are GATHERED across attempts (fresh retry past the cache, then the other engine first),
-  // never thrown away, and a result the extractor could not read is fetched directly as a fallback.
+  // Pages are GATHERED across sources (saved Google pages, then a search, then Google page 2), never thrown away.
+  // Each page's text is cleaned of small print first, then kept only when it is about the keyword.
   const got = new Map<string, SerpResult>();
-  const usedEngines = new Set<string>(); // which engines' results the kept pages came from
+  const perSite = new Map<string, number>();
+  const usedEngines = new Set<string>();
+  const tried = new Set<string>();
+  const rejected: SerpResult[] = []; // readable but off-topic: used only when nothing else could be read
   let lastError = '';
-  // The SERP comes from Google page 1 first: the rank check already fetched it, so it is usually a cache hit
-  // (no new search). No extract= on the search: page text is read directly (readPageDirect), not through the proxy.
-  // Redirect URLs (google /url?q=, bing /ck/a, ddg /l/?uddg=) are resolved first, so the real host is what
-  // MEDIA_HOST and relevant() see, and the real page is what the fallback fetches. Dedupe is by normalized
-  // URL, so http/https, www. and utm params never count the same page twice.
-  const take = async (list: SerpResult[], engine: string, rejected?: SerpResult[]) => {
-    const results = list.map((x) => { const u = unwrapRedirect(x.url); return u === x.url ? x : { ...x, url: u, domain: hostOf(u) || x.domain }; });
-    for (const x of read({ results })) { const k = normalizeUrl(x.url); if (!got.has(k)) { got.set(k, x); usedEngines.add(engine); } }
-    for (const x of results) { // the extractor failed on these: read them ourselves, best-ranked first
-      if (got.size >= n) break;
-      const k = normalizeUrl(x.url);
-      if (got.has(k) || (x.extracted?.content && !x.extracted.error) || MEDIA_HOST.test(x.domain)) continue;
-      const content = await readPageDirect(x.url);
-      if (!content) continue;
-      const y = { ...x, extracted: { content } };
-      if (relevant(y)) { got.set(k, y); usedEngines.add(engine); }
-      else rejected?.push(y);
+  const keep = (k: string, x: SerpResult, engine: string) => {
+    got.set(k, x);
+    perSite.set(hostOf(x.url) || x.domain, (perSite.get(hostOf(x.url) || x.domain) || 0) + 1);
+    usedEngines.add(engine);
+  };
+  // Redirect URLs (google /url?q=, bing /ck/a, ddg /l/?uddg=) are resolved first, so the real host is what the
+  // filters see and the real page is what is read. Pages are read directly (not through the proxy), 4 at a time.
+  const take = async (list: SerpResult[], engine: string) => {
+    // An opaque Google /goto link (no destination in it) is keyed by site and title until its page is found.
+    const siteOf = (x: SerpResult) => (isEngineLink(x.url) ? x.domain : hostOf(x.url) || x.domain);
+    const queue = list
+      .map((x) => { const u = unwrapRedirect(x.url); return u === x.url ? x : { ...x, url: u, domain: hostOf(u) || x.domain }; })
+      .filter((x) => {
+        const k = isEngineLink(x.url) ? `goto:${x.domain}|${x.title}` : normalizeUrl(x.url);
+        if (tried.has(k) || got.has(k) || MEDIA_HOST.test(x.domain) || (isEngineLink(x.url) && !x.displayUrl && !x.domain)) return false;
+        tried.add(k);
+        return true;
+      });
+    for (let i = 0; i < queue.length && got.size < n; i += 4) {
+      const batch = queue.slice(i, i + 4).filter((x) => (perSite.get(siteOf(x)) || 0) < PER_SITE);
+      const pages = await Promise.all(batch.map(async (x): Promise<{ url: string; text: string } | null> => {
+        // The link is never opened: the page is found from Google's breadcrumb on the ranked site itself.
+        if (isEngineLink(x.url)) {
+          const found = await resolveByBreadcrumb(x, readPageDirect).catch(() => null);
+          if (!found) return null;
+          const text = cleanPageText(found.text);
+          return text.length >= 600 ? { url: found.url, text } : null;
+        }
+        const raw = x.extracted?.content && !x.extracted.error ? x.extracted.content : await readPageDirect(x.url);
+        const text = raw ? cleanPageText(raw) : '';
+        return text.length >= 600 ? { url: x.url, text } : null;
+      }));
+      batch.forEach((x, j) => {
+        const page = pages[j];
+        if (!page || got.size >= n) return;
+        const k = normalizeUrl(page.url);
+        if (got.has(k) || (perSite.get(hostOf(page.url) || x.domain) || 0) >= PER_SITE) return;
+        const y = { ...x, url: page.url, domain: hostOf(page.url) || x.domain, extracted: { content: page.text } };
+        if (aboutKeyword(keyword, x.title || '', page.text)) keep(k, y, engine);
+        else rejected.push(y);
+      });
     }
   };
-  // First the Google India page 1 the rank check saved today (seolab_serp_snapshots): no search, no proxy data.
-  if ((o.region ?? 'IN') === 'IN') {
-    const snap = await import('../seolab/serpStore').then((m) => m.getSerpSnapshot(keyword, 'google', 'IN')).catch(() => null);
-    if (snap && !snap.degraded && snap.serp?.organic?.length && Date.now() - new Date(snap.fetchedAt).getTime() < 24 * 3600000) {
-      // The rank check already judged this page to be Google's answer for the keyword. When not one of its sites passes
-      // the word and country filter ("american gst rate": Indian GST pages without the US, US sales tax pages without
-      // "gst"), its readable sites are used as they are, as Surfer reads Google's top pages, instead of a new search.
-      const snapRejected: SerpResult[] = [];
-      await take(snap.serp.organic.map((x: any) => ({ rank: x.position, engine: 'google', title: x.title || '', url: x.url, domain: x.domain || hostOf(x.url), snippet: x.snippet || '' }) as SerpResult), 'google', snapRejected);
-      if (!got.size) for (const y of snapRejected.slice(0, n)) { got.set(normalizeUrl(y.url), y); usedEngines.add('google'); }
+  const fromSnapshot = (snap: any) => snap.serp.organic.map((x: any) => ({ rank: x.position, engine: 'google', title: x.title || '', url: x.url, domain: x.domain || hostOf(x.url), snippet: x.snippet || '', displayUrl: x.displayUrl }) as SerpResult);
+  // First the Google page 1 the rank check saved (seolab_serp_snapshots), for the keyword's market and then the
+  // other market: no search, no proxy data. The brief covers both the US and India, as the writer does.
+  const markets = region === 'IN' ? ['IN', 'US'] : [region, 'IN'];
+  for (const m of markets) {
+    if (got.size >= n) break;
+    const snap = await import('../seolab/serpStore').then((s) => s.getSerpSnapshot(keyword, 'google', m)).catch(() => null);
+    if (snap && !snap.degraded && snap.serp?.organic?.length && Date.now() - new Date(snap.fetchedAt).getTime() < 7 * 24 * 3600000) await take(fromSnapshot(snap), 'google');
+  }
+  // Then a Google search (usually a cache hit: the rank check made it), and Google page 2 when page 1 left fewer
+  // than MIN_GOOD_PAGES readable pages. Each new page is one search through Webshare. Google only, as production.
+  if (googleAllowed() && got.size < MIN_GOOD_PAGES) {
+    for (const attempt of [{}, { start: 10 }, ...(got.size ? [] : [{ fresh: true }])] as { fresh?: boolean; start?: number }[]) {
+      if (got.size >= MIN_GOOD_PAGES) break;
+      const r = await searchFirst(keyword, { limit: 10, region, fresh: attempt.fresh, start: attempt.start }, ['google']);
+      if (r.error) { lastError = r.error; continue; }
+      if (r.unrelated) { lastError = `${r.engine} answered with results for a different query`; continue; }
+      await take(r.results, r.engine);
     }
   }
-  // Google only, as production (Surfer reads Google's top pages): no other engine is searched.
-  const firstOrder: Engine[] = googleAllowed() ? ['google'] : [];
-  // No minimum number of pages: the saved page's readable sites are enough, and a new Google search (proxy data) is
-  // made only when not one site of it could be read.
-  for (const attempt of (got.size >= 1 || !firstOrder.length ? [] : [{ order: firstOrder }, { fresh: true, order: firstOrder }]) as { fresh?: boolean; order?: Engine[] }[]) {
-    const r = await searchFirst(keyword, { limit: 10, region: o.region ?? 'IN', fresh: attempt.fresh }, attempt.order);
-    if (r.error) { lastError = r.error; continue; }
-    // A page for another query is flagged unrelated by the client; its pages would only be read and thrown away.
-    if (r.unrelated) { lastError = `${r.engine} answered with results for a different query`; continue; }
-    await take(r.results, r.engine);
-    if (got.size >= 1) break;
-  }
+  // Nothing passed the topic filter: the readable pages Google ranked are used as they are, as Surfer reads
+  // Google's top pages ("american gst rate": Indian GST pages without the US, US sales tax pages without "gst").
+  if (!got.size) for (const y of rejected.slice(0, n)) keep(normalizeUrl(y.url), y, 'google');
   const withText = [...got.values()].slice(0, n);
   if (!withText.length) throw new Error(lastError || `No ranking page could be read for "${keyword}"`);
   const basedOn = usedEngines.size === 1 && usedEngines.has('google') ? 'google' : [...usedEngines].join('+');
-  const result = { editorId: null, source: 'openserp', basedOn, pages: withText.map((x) => x.url), terms: buildTerms(withText.map((x) => x.extracted!.content!)) };
+  const result = {
+    editorId: null,
+    source: 'openserp',
+    basedOn,
+    quality: withText.length < LOW_QUALITY_BELOW ? 'low' : 'ok',
+    pages: withText.map((x) => x.url),
+    terms: buildTerms(withText.map((x) => x.extracted!.content!)),
+  };
   await cachePut(termsKey, result);
   return result;
 }
