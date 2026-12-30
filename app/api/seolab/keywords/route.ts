@@ -8,6 +8,7 @@ import { listSerpSnapshots } from '@/lib/seolab/serpStore';
 import { latestLabStrategy } from '@/lib/seolab/strategy/prompt';
 import { labProductionStrategy, labStrategyLabel, planMarks, planMetrics } from '@/lib/seolab/strategySource';
 import { savedVolumes, mergeMetrics, fetchVolumesNow } from '@/lib/seolab/volume';
+import { kvGet } from '@/lib/seolab/store';
 import { methodNotAllowed } from '../../_lib/http';
 
 export const runtime = 'nodejs';
@@ -84,7 +85,14 @@ export async function GET() {
     // Search volume for keywords with none kept is asked for now (SE Ranking, within the monthly cap), not only in the
     // daily run; the list waits for it at most 15 seconds.
     await fetchVolumesNow(keywords).catch(() => null);
-    return NextResponse.json({ keywords, termsKeywords, promptKeywords, keptTerms: kept, haveSerp, notes, planMarks: marks, planMetrics: mergeMetrics(planMetrics(plan, keywords), await savedVolumes(keywords).catch(() => ({}))), source: fromLab ? 'lab strategy' : `production strategy ${s.label}`, period: s.period, pending: !!s.pending });
+    // The morning daily run (lib/seolab/scheduler.ts, lib/seolab/daily.ts): running now, and when its last run ended
+    // and why it stopped, if it did. The Prompts list tells an employee from this when the missing data will come.
+    const lastRun = (await kvGet<{ day?: string; at?: string; stopped?: string }>('lab-daily:last-summary').catch(() => null))?.value;
+    const daily = {
+      running: !!(globalThis as any).__seolabDailyRunning,
+      last: lastRun?.at ? { at: lastRun.at, today: lastRun.day === new Date(now).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }), ...(lastRun.stopped ? { stopped: String(lastRun.stopped) } : {}) } : null,
+    };
+    return NextResponse.json({ daily, keywords, termsKeywords, promptKeywords, keptTerms: kept, haveSerp, notes, planMarks: marks, planMetrics: mergeMetrics(planMetrics(plan, keywords), await savedVolumes(keywords).catch(() => ({}))), source: fromLab ? 'lab strategy' : `production strategy ${s.label}`, period: s.period, pending: !!s.pending });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }

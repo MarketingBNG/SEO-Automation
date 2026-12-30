@@ -27,7 +27,7 @@ type SerpDetail = {
   relatedSearches: string[];
   aiOverview: { text: string; sources: { title: string; url: string }[] } | null;
 };
-type TermsRow = { keyword: string; terms?: { term: string; target_range?: { min?: number | null; max?: number | null } }[]; pages?: string[]; error?: string };
+type TermsRow = { keyword: string; terms?: { term: string; target_range?: { min?: number | null; max?: number | null } }[]; pages?: string[]; error?: string; modelTerms?: any[]; termModel?: string };
 type GuardUsage = Record<string, { usedToday: number; cap: number; pausedUntil: string | null }>;
 // The lab brief grouped by pillar (lib/seolab/writerPrompt.ts pillarSections).
 type LabSections = {
@@ -194,6 +194,8 @@ export default function SeoLabTab() {
   const [planMark, setPlanMark] = useState<Record<string, { decision: string; url: string }>>({});
   const [planMetric, setPlanMetric] = useState<Record<string, PlanMetric>>({});
   const [listError, setListError] = useState('');
+  // The morning daily run, as the keyword list reports it: for the employee's "Data is coming in" line.
+  const [daily, setDaily] = useState<DailyInfo | null>(null);
   const [view, setView] = useState<Record<string, '' | 'coverage' | 'serp' | 'lab' | 'check'>>({});
   // Full-brief lab prompts: production-style writer prompt per keyword, built server-side from
   // SE Ranking (real) + the SERPHouse/Surfer clones. Fetched on demand, one keyword at a time.
@@ -213,7 +215,8 @@ export default function SeoLabTab() {
 
   // Hydration: on mount, repaint instantly from localStorage, then overlay the DB snapshots
   // (authoritative, survive deploys). Fresh in-memory data always wins over hydrated data.
-  const SEOLAB_CACHE_KEY = 'seolab_ui_cache_v1';
+  // v2 (30 Dec 2026): terms saved before the trained model (terms cache v11) are not kept, so they are fetched again.
+  const SEOLAB_CACHE_KEY = 'seolab_ui_cache_v2';
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -277,11 +280,29 @@ export default function SeoLabTab() {
         setPlanMetric(r.body.planMetrics && typeof r.body.planMetrics === 'object' ? r.body.planMetrics : {});
         setServerKept(Array.isArray(r.body.keptTerms) ? r.body.keptTerms : []);
         setServerSerp(Array.isArray(r.body.haveSerp) ? r.body.haveSerp : []);
+        setDaily(r.body.daily && typeof r.body.daily === 'object' ? r.body.daily : null);
         setPrompts(list.map((kw) => ({ keyword: kw })));
       })
       .catch((e) => { if (!cancelled) setListError(String(e?.message || e)); });
     return () => { cancelled = true; };
   }, []);
+
+  // While the morning run is fetching data, an employee's page asks again every minute (one database read; the
+  // volume step asks SE Ranking only for keywords with none kept), so "Data is coming in, 4/10" moves on by itself.
+  useEffect(() => {
+    if (isAdmin || !daily?.running) return;
+    const timer = setInterval(() => {
+      labFetch('/api/seolab/keywords', { cache: 'no-store' })
+        .then((r) => {
+          if (!r.ok) return;
+          setServerKept(Array.isArray(r.body.keptTerms) ? r.body.keptTerms : []);
+          setServerSerp(Array.isArray(r.body.haveSerp) ? r.body.haveSerp : []);
+          setDaily(r.body.daily && typeof r.body.daily === 'object' ? r.body.daily : null);
+        })
+        .catch(() => {});
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, [isAdmin, daily?.running]);
 
   // The site check loads with the keyword list and starts by itself the first time for this list (one Claude
   // call for all keywords); while it runs the page asks again every 20 s. A failed one starts again by itself (lib/seolab/siteMatch.ts autoRetryDue),
@@ -593,7 +614,7 @@ export default function SeoLabTab() {
           const r = await labFetchRetry(`/api/seolab/terms?keyword=${encodeURIComponent(kw)}`);
           const j = r.body;
           if (j.usage) setGuard(j.usage);
-          const row: TermsRow = { keyword: kw, terms: j.terms, pages: j.pages, error: labError(r) || undefined };
+          const row: TermsRow = { keyword: kw, terms: j.terms, pages: j.pages, modelTerms: j.modelTerms, termModel: j.termModel, error: labError(r) || undefined };
           termsMap[kw] = row;
           setTerms((p) => ({ ...p, [kw]: row }));
           // A keyword whose saved Google page had too few readable sites needs a new search, which the cap stops. The
@@ -667,7 +688,7 @@ export default function SeoLabTab() {
         const j = r.body;
         if (j.usage) setGuard(j.usage);
         const err = labError(r) || undefined;
-        setTerms((p) => ({ ...p, [kw]: { keyword: kw, terms: j.terms, pages: j.pages, error: err } }));
+        setTerms((p) => ({ ...p, [kw]: { keyword: kw, terms: j.terms, pages: j.pages, modelTerms: j.modelTerms, termModel: j.termModel, error: err } }));
         if (err) msg = capHit(err) || capHit(j.error) ? capText(capHit(err) ? err : j.error) || 'Today\'s search limit is used up. Try again tomorrow.' : `Terms still missing: ${err}`;
         else if (j.terms?.length) setServerKept((k) => (k.includes(kw) ? k : [...k, kw]));
       }
@@ -690,6 +711,8 @@ export default function SeoLabTab() {
   const termsOk = keywords.filter((kw) => terms[kw] && !terms[kw].error && terms[kw].terms?.length).length;
   const promptText = (kw: string) => labPrompts[kw]?.finalPrompt || labPrompts[kw]?.prompt || '';
   const promptsBuilt = prompts.filter((p) => promptText(p.keyword)).length;
+  // Keywords still without their rank or terms: the admin's button names how many (user, 30 Dec 2026).
+  const missingKws = keywords.filter((kw) => !rowState(kw).complete);
 
   // The run states the code already has. Only a real run pulses.
   const statusMeta: Record<Status, { label: string; tone: Tone }> = {
@@ -728,7 +751,7 @@ export default function SeoLabTab() {
               <CardTitle>Prompts</CardTitle>
               <CardDescription>
                 {isAdmin
-                  ? <>One prompt per keyword: Get keyword data, then Create prompt.</>
+                  ? <>One prompt per keyword: the data comes in each morning by itself, then Create prompt.</>
                   : <>Press Create prompt, then Copy and paste it into Claude.ai.</>}
               </CardDescription>
             </div>
@@ -737,11 +760,15 @@ export default function SeoLabTab() {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
-            {isAdmin && (
-              <Button disabled={!!running} onClick={runAll}>
-                {running === 'rank' ? 'Getting rank + SERP…' : running === 'terms' ? 'Getting terms…' : 'Get keyword data'}
+            {/* Admin: the button names what is missing; with every keyword's data in, it is a small, disabled
+                "Data up to date" (the morning daily run checks again each day). */}
+            {isAdmin && (running || kwTotal === 0 || missingKws.length > 0 ? (
+              <Button disabled={!!running} onClick={runAll} title="Rank and terms for the keywords that have none yet (Google pages through Webshare, from today's data share). The morning daily run does this too.">
+                {running === 'rank' ? 'Getting rank + SERP…' : running === 'terms' ? 'Getting terms…' : kwTotal ? `Get missing data (${missingKws.length})` : 'Get keyword data'}
               </Button>
-            )}
+            ) : (
+              <Button size="sm" variant="outline" disabled title="Every keyword has its rank and terms. The morning daily run checks again each day.">Data up to date</Button>
+            ))}
             {isAdmin && running && <Button variant="outline" onClick={() => { stop.current = true; }}>Stop</Button>}
             {prompts.length > 0 && (
               <Button
@@ -761,6 +788,8 @@ export default function SeoLabTab() {
               </Button>
             )}
           </div>
+
+          {!isAdmin && kwTotal > 0 && <DataStatusLine total={kwTotal} done={kwTotal - missingKws.length} daily={daily} />}
 
           {isAdmin && <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" role="status">
             <StatusTag tone={sm.tone} pulse={status === 'running'}>{sm.label}</StatusTag>
@@ -1531,6 +1560,26 @@ function sameAsPlan(mark: { decision: string; url: string } | undefined, v: any)
 
 // SE Ranking's monthly search volume (US, India) and difficulty, as the strategy saved them (planMetrics).
 type PlanMetric = { us: number | null; india: number | null; kd: number | null; cpc?: number | null };
+type DailyInfo = { running: boolean; last: { at: string; today: boolean; stopped?: string } | null };
+
+// The employee's one line about the keyword data (user, 30 Dec 2026): no fetch button, only where the data stands.
+// The data comes from the morning daily run; when today's Webshare data share ran out, the rest comes the next day.
+function DataStatusLine({ total, done, daily }: { total: number; done: number; daily: DailyInfo | null }) {
+  const left = total - done;
+  const when = daily?.last?.at ? new Date(daily.last.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+  const stoppedToday = !!daily?.last?.today && /data share|cap is used up/i.test(daily.last.stopped || '');
+  const text = left <= 0 ? 'Data up to date'
+    : daily?.running ? `Data is coming in, ${done}/${total}`
+    : stoppedToday ? `${left} keyword${left > 1 ? 's' : ''} will be ready tomorrow (today's data limit is used up)`
+    : `${done}/${total} keywords have their data; the rest come in the next morning run`;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" role="status">
+      <StatusTag tone={left <= 0 ? 'green' : 'yellow'} pulse={left > 0 && !!daily?.running}>{text}</StatusTag>
+      {when && <span className="text-xs text-muted-foreground">Last updated: {when}</span>}
+    </div>
+  );
+}
+
 function VolumeLine({ m, inline = false }: { m?: PlanMetric; inline?: boolean }) {
   if (!m) return null;
   const n = (v: number | null) => (v === null ? '—' : v.toLocaleString('en-US'));
