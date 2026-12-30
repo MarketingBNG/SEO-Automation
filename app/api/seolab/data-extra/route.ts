@@ -15,8 +15,10 @@ export async function POST() {
   if (before.ok) return NextResponse.json({ error: "Today's Webshare data share is not used up yet." }, { status: 400 });
   if (/monthly data cap/i.test(before.reason || '')) return NextResponse.json({ error: `This month's Webshare data is used up, so no extra can be added: ${before.reason}` }, { status: 400 });
   if (!/daily data cap/i.test(before.reason || '')) return NextResponse.json({ error: before.reason || 'Webshare data usage could not be read.' }, { status: 400 });
-  if (!(await addExtraToday(me.email, before.usedTodayBytes))) return NextResponse.json({ error: `${EXTRA_BUTTON_MB} MB was already added today; the next share starts at 5:30 am IST.` }, { status: 409 });
+  const extra = await addExtraToday(me.email, before.usedTodayBytes);
+  if (!extra.added) return NextResponse.json({ error: `${extra.mb} MB was already added today (the most for one day is ${EXTRA_BUTTON_MB} MB); the next share starts at 5:30 am IST.` }, { status: 409 });
   const after = await webshareBudget();
-  return NextResponse.json({ ok: true, addedMb: EXTRA_BUTTON_MB, budget: { ok: after.ok, reason: after.reason, usedTodayMb: Math.round(after.usedTodayBytes / 1e5) / 10, todayMb: Math.round(after.todayAllowanceBytes / 1e5) / 10 } });
+  if (!after.ok) return NextResponse.json({ error: `The extra was set to ${EXTRA_BUTTON_MB} MB for today, but today's use has already passed it: ${after.reason || 'still over the daily share'}.` }, { status: 409 });
+  return NextResponse.json({ ok: true, addedMb: extra.addedMb, budget: { ok: after.ok, reason: after.reason, usedTodayMb: Math.round(after.usedTodayBytes / 1e5) / 10, todayMb: Math.round(after.todayAllowanceBytes / 1e5) / 10 } });
 }
 export { methodNotAllowed as GET, methodNotAllowed as PUT, methodNotAllowed as PATCH, methodNotAllowed as DELETE };

@@ -79,7 +79,7 @@ export function outlineFromHtml(html: string): Outline {
     const text = strip(rest);
     sections.push({ heading: subs.length ? `${heading} (with: ${subs.slice(0, 4).join('; ')})` : heading, point: words(sentence, 32), items: namedItems(`${heading} ${subs.join(" ")} ${text}`) });
   }
-  return { title, sections: sections.slice(0, 16), faq: faq.slice(0, 12), words: strip(body).split(/\s+/).filter(Boolean).length };
+  return { title, sections: sections.slice(0, 16), faq: faq.slice(0, 20), words: strip(body).split(/\s+/).filter(Boolean).length };
 }
 
 async function liveHtml(url: string): Promise<string> {
@@ -94,16 +94,16 @@ async function liveHtml(url: string): Promise<string> {
 }
 
 /** The "must keep" block for a refresh, or '' when the live post could not be read (the prompt then says so). */
-export async function refreshMustKeep(url: string): Promise<{ text: string; sections: number; error?: string }> {
+export async function refreshMustKeep(url: string): Promise<{ text: string; sections: number; words?: number; faq?: number; error?: string }> {
   try {
     const o = outlineFromHtml(await liveHtml(url));
     if (!o.sections.length) return { text: '', sections: 0, error: 'no sections found on the live post' };
     const lines = [
-      `MUST KEEP FROM THE LIVE POST (read from ${url} today, ${o.sections.length} sections, about ${o.words} words): every topic below stays in the refresh, shorter if the length target needs it, unless it is now wrong or off-topic. Within the length target, give these topics room before adding new ones. If you drop or merge one, name it and say why in ===RESEARCH_NOTES===. Re-check every figure; never copy the old wording.`,
+      `MUST KEEP FROM THE LIVE POST (read from ${url} today, ${o.sections.length} sections, about ${o.words} words): every topic below stays in the refresh unless it is now wrong or off-topic; the LENGTH TARGET allows for the live post's size, so cut only repetition and outdated parts. Give these topics room before adding new ones. If you drop or merge one, name it and say why in ===RESEARCH_NOTES===. Re-check every figure; never copy the old wording.`,
       ...o.sections.map((s) => `- "${s.heading}": ${s.point}${s.items.length ? ` [names: ${s.items.join(', ')}]` : ''}`),
-      o.faq.length ? `FAQ questions the live post answers now (keep the ones still asked; the KEYWORD PLAN's questions come first): ${o.faq.map((q) => `"${q}"`).join('; ')}.` : '',
+      o.faq.length ? `FAQ questions the live post answers now (${o.faq.length}): keep every one still asked, rewritten and re-checked, and add the KEYWORD PLAN's questions first; the 2-4 FAQ rule is for new posts only. ${o.faq.map((q) => `"${q}"`).join('; ')}.` : '',
     ];
-    return { text: lines.filter(Boolean).join('\n'), sections: o.sections.length };
+    return { text: lines.filter(Boolean).join('\n'), sections: o.sections.length, words: o.words, faq: o.faq.length };
   } catch (e: any) {
     return { text: '', sections: 0, error: String(e?.message || e) };
   }

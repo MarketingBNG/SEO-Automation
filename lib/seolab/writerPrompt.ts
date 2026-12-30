@@ -13,6 +13,8 @@ import { refreshUrlFrom, dropRefreshTarget, refreshBlock } from './refreshContex
 import { buildLabSystemPrompt } from './writerSystem';
 import { refreshMustKeep, pageHeadings, competitorSections } from './refreshOutline';
 import { isEngineLink } from '@/lib/openserp/terms';
+import { PROMPT_TERMS } from './termSelect';
+import { offSense, onSubject } from './promptHygiene';
 import { buildLabCompactSystemPrompt, formatLabBriefCompact, overviewOf } from './writerCompact';
 
 // Short prompt by default (same rules and data, about a third of the length); LAB_WRITER_PROMPT=full gives
@@ -74,7 +76,9 @@ function headlineTerms(organic, keyword, surferTerms) {
 function pillarSections(brief, chosen, keyword, length, cta, known) {
   const organicUS = brief.serp?.results?.results?.organic || [];
   const organicIN = brief.serpIndia?.results?.results?.organic || [];
-  const main = organicUS.length ? organicUS : organicIN;
+  // US first, unless its page came back thin (30 Dec 2026, apr filing: 2 US results, one of them a snippet, beside 9 for
+  // India): then the fuller India list is the one shown.
+  const main = organicUS.length >= Math.min(5, organicIN.length) ? organicUS : organicIN;
   const ours = (list) => list.find((r) => String(r.link || '').includes('usaindiacfo.com') || String(r.domain || '').endsWith('usaindiacfo.com'));
   const rankOf = (list) => (list.length ? (ours(list)?.position ?? 0) : null);
   const googleRelated = [
@@ -98,8 +102,8 @@ function pillarSections(brief, chosen, keyword, length, cta, known) {
       secondary: chosen.secondary.map((s) => ({ keyword: s.keyword, volume: s.volume, variants: (s.variants || []).slice(0, 3) })),
       related: [...chosen.related.map((r) => r.keyword), ...googleRelated.filter((g) => !chosen.related.some((r) => r.keyword === g))].slice(0, 10),
       tracked: (chosen.tracked || []).map((t) => ({ keyword: t.keyword, position: t.position ?? null })),
-      terms: (brief.surfer?.terms || []).slice(0, 30).map((t) => ({ term: t.term, min: t.target_range?.min ?? null, max: t.target_range?.max ?? null })),
-      market: organicUS.length ? 'US' : organicIN.length ? 'India' : '',
+      terms: (brief.surfer?.terms || []).slice(0, PROMPT_TERMS).map((t) => ({ term: t.term, min: t.target_range?.min ?? null, max: t.target_range?.max ?? null })),
+      market: !main.length ? '' : main === organicUS ? 'US' : 'India',
       top: main.slice(0, 8).map((r) => ({ position: r.position, title: decodeHtml(r.title), link: r.link })),
       ourRank: { us: rankOf(organicUS), india: rankOf(organicIN) },
     },
@@ -119,6 +123,16 @@ function pillarSections(brief, chosen, keyword, length, cta, known) {
       ownPages: (brief.ownRankings || []).slice(0, 10).map((r) => ({ query: r.keys?.[0] || "", url: r.keys?.[1] || "", position: Math.round((Number(r.position) || 0) * 10) / 10, impressions: r.impressions ?? 0 })),
     },
   };
+}
+
+// The strategy's planned title is an angle, not the title to print: it often breaks the TITLE rule (29 Dec 2026, APR:
+// 96 characters, keyword not in the first 5 words), and inside "Additional context" it read like an instruction.
+export function workingTitleLine(notes: string, keyword: string): string {
+  const t = (String(notes || '').match(/Planned title: (.+?)\. (?:Channels|Pillar|Refresh of):?/) || [])[1]?.trim();
+  if (!t) return '';
+  const firstFive = t.toLowerCase().split(/\s+/).slice(0, 5).join(' ');
+  const misses = [t.length > 60 ? `${t.length} characters` : '', !firstFive.includes(String(keyword).toLowerCase().split(/\s+/)[0]) ? 'keyword not in the first 5 words' : ''].filter(Boolean);
+  return `WORKING TITLE from the strategy: "${t}". It sets the angle only; write the final title to the TITLE rule (keyword in the first 5 words, 50-60 characters)${misses.length ? `. As planned it breaks that rule (${misses.join(', ')})` : ''}.`;
 }
 
 // The length target from the pages ranking now. Google's links often come back wrapped (a redirect the lab never
@@ -151,7 +165,7 @@ async function labLength(brief, cap) {
 
 // The sections the ranking pages use (their H2/H3 headings), read directly from the pages (not through the proxy):
 // first the pages the terms step read, then the US and India top results. Google redirect links are never opened.
-async function labCompetitorSections(brief) {
+async function labCompetitorSections(brief, keyword = '') {
   const pageUrls = (list) => (Array.isArray(list) ? list : []).map((r) => String(typeof r === 'string' ? r : r?.link || r?.url || '')).filter((u) => /^https?:\/\//.test(u));
   const urls = [...new Set([
     ...pageUrls(brief.surfer?.pages),
@@ -162,13 +176,51 @@ async function labCompetitorSections(brief) {
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(12000), headers: { 'User-Agent': 'Mozilla/5.0 (compatible; USAIndiaCFO-SEO/1.0)' } });
       if (!res.ok || !/text\/html/i.test(res.headers.get('content-type') || '')) return null;
-      return { url, headings: pageHeadings(await res.text()) };
+      const html = await res.text();
+      // A page that is not about the keyword (a blog index, another sense of the acronym) gives no sections: 29 Dec
+      // 2026, most taxguru.in headings in the APR prompt were its sidebar's other posts.
+      const head = `${(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || ''} ${(html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i) || [])[1] || ''}`.replace(/<[^>]+>/g, ' ');
+      const headings = pageHeadings(html);
+      if (keyword && (offSense(keyword, head) || !onSubject(keyword, `${head} ${headings.join(' ')}`))) return null;
+      return { url, headings };
     } catch {
       return null;
     }
   }));
   const read = pages.filter((p) => p && p.headings.length >= 2);
   return { text: competitorSections(read), pages: read.length };
+}
+
+// The SEO / AEO / GEO / SXO boxes from data already saved, shown when a keyword is opened before its prompt is built
+// (30 Dec 2026 feedback: the Google results were saved, yet the boxes waited for Create prompt). No Google search, no
+// SE Ranking research call and no page read, so it costs nothing; the length target (it reads the ranking pages) and
+// anything not saved yet come with Create prompt, and are named in `missing`.
+export async function labSectionsFromSaved(keyword, notes = '') {
+  const brief = await gatherLabBrief(keyword, { includeSurfer: true, saved: true });
+  const refreshUrl = refreshUrlFrom(notes);
+  if (refreshUrl) dropRefreshTarget(brief, refreshUrl);
+  const chosen = chooseKeywords(buildKeywordPlan(brief, keyword), keyword);
+  const cta = await ctaFor(keyword, '', notes);
+  const known = (await approvedFactsFor(keyword).catch(() => [])).filter((f) => !offSense(keyword, f.claim));
+  const organicUS = brief.serp?.results?.results?.organic?.length || 0;
+  const organicIndia = brief.serpIndia?.results?.results?.organic?.length || 0;
+  const missing = [
+    !organicUS && 'Google US results',
+    !organicIndia && 'Google India results',
+    !brief.keywordData && 'SE Ranking keyword research',
+    !brief.surfer?.terms?.length && 'coverage terms',
+    'length target',
+  ].filter(Boolean);
+  return {
+    keyword,
+    preview: true,
+    sections: pillarSections(brief, chosen, keyword, null, cta, known),
+    missing,
+    serpSavedAt: brief.serp?.savedAt || null,
+    serpIndiaSavedAt: brief.serpIndia?.savedAt || null,
+    organicUS,
+    organicIndia,
+  };
 }
 
 export async function buildLabWriterPrompt(keyword, notes = '', { from = 'lab' } = {}) {
@@ -181,7 +233,7 @@ export async function buildLabWriterPrompt(keyword, notes = '', { from = 'lab' }
   // opening the page (Test B: every draft lost a live section when it could not).
   const mustKeep = refreshUrl ? await refreshMustKeep(refreshUrl) : null;
   const refresh = [refreshBase, mustKeep?.text].filter(Boolean).join('\n');
-  const sectionsBlock = await labCompetitorSections(brief).catch(() => ({ text: '', pages: 0 }));
+  const sectionsBlock = await labCompetitorSections(brief, keyword).catch(() => ({ text: '', pages: 0 }));
 
   // Keyword plan first, exactly as production: decide the plan from the research, then write to it.
   const keywordPlan = buildKeywordPlan(brief, keyword);
@@ -189,11 +241,19 @@ export async function buildLabWriterPrompt(keyword, notes = '', { from = 'lab' }
 
   const maxWordsCap = parseInt(await settings.get('max_words'), 10) || 1600;
   const measured = await labLength(brief, maxWordsCap);
-  const length = measured
+  const capped = measured
     ? { ...measured, max: Math.min(measured.max, maxWordsCap), median: Math.min(measured.median, maxWordsCap), min: Math.min(measured.min, Math.round(maxWordsCap * 0.8)) }
     : null;
+  // A refresh replaces a live post: its target allows for that post's size, past the max_words cap (29 Dec 2026: the APR
+  // refresh got 845-1373 words for a 3,061-word post and kept half of it). 75% to 110% of the live post, or what the
+  // ranking pages use when that is more.
+  const live = refreshUrl && mustKeep?.words && mustKeep.words > 300 ? mustKeep.words : 0;
+  const length = live
+    ? { ...(measured || { basedOn: 0, median: 0 }), min: Math.max(measured?.min || 0, Math.round(live * 0.75)), max: Math.max(measured?.max || 0, Math.round(live * 1.1)), median: measured?.median || live, live }
+    : capped;
   const cta = await ctaFor(keyword, '', notes);
-  const known = await approvedFactsFor(keyword).catch(() => []);
+  // Production's fact matcher, then the lab's sense check: "Apr 30" in an ITIN fact matched the APR keyword.
+  const known = (await approvedFactsFor(keyword).catch(() => [])).filter((f) => !offSense(keyword, f.claim));
 
   // Gaps the writer must know about, printed in the brief's "Unavailable this run" line (a source that failed is
   // already there): Google gave no People also ask, or too few ranking pages could be read for a length target.
@@ -208,8 +268,11 @@ export async function buildLabWriterPrompt(keyword, notes = '', { from = 'lab' }
     `Target keyword: "${keyword}"`,
     `SEARCH BUDGET: up to ${WRITER_SEARCHES()} web searches for the research.`,
     notes ? `Additional context from the content team: ${notes}` : '',
+    workingTitleLine(notes, keyword),
     refresh,
-    length?.median
+    length?.live
+      ? `LENGTH TARGET: ${length.min}-${length.max} words. This refresh replaces a live post of about ${length.live} words: keep its scope, cutting only repetition and outdated parts.${measured?.median ? ` The ${measured.basedOn} pages ranking now that we could read use about ${measured.median} words (median).` : ''}`
+      : length?.median
       ? `LENGTH TARGET: ${length.min}-${length.max} words. The ${length.basedOn} pages ranking now that we could read use about ${length.median} words (median). Cover what they cover and what they miss, without padding.`
       : '',
     `CALL TO ACTION: service "${cta.service}". Idea: ${cta.text} Link (use exactly): ${cta.url}`,
@@ -256,7 +319,12 @@ export async function buildLabWriterPrompt(keyword, notes = '', { from = 'lab' }
       organicUS: brief.serp?.results?.results?.organic?.length || 0,
       organicIndia: brief.serpIndia?.results?.results?.organic?.length || 0,
       paa: brief.peopleAlsoAsk?.length || 0,
-      surferTerms: brief.surfer?.terms?.length || 0,
+      // One set of numbers everywhere (29 Dec 2026: the page said 40 terms while the prompt listed 30, and 5 pages
+      // while the terms came from 10): the terms the prompt carries, the shortlist they were taken from, and the
+      // pages read for them.
+      surferTerms: Math.min(PROMPT_TERMS, brief.surfer?.terms?.length || 0),
+      surferShortlist: brief.surfer?.terms?.length || 0,
+      termPages: Array.isArray(brief.surfer?.pages) ? brief.surfer.pages.length : 0,
       internalLinks: brief.internalLinks?.length || 0,
       ownPages: brief.ownRankings?.length || 0,
       liveSections: mustKeep?.sections || 0,

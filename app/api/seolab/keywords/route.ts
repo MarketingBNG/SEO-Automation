@@ -6,7 +6,8 @@ import prisma from '@/lib/prisma';
 import { hasKeptTerms } from '@/lib/openserp/terms';
 import { listSerpSnapshots } from '@/lib/seolab/serpStore';
 import { latestLabStrategy } from '@/lib/seolab/strategy/prompt';
-import { labProductionStrategy, labStrategyLabel } from '@/lib/seolab/strategySource';
+import { labProductionStrategy, labStrategyLabel, planMarks, planMetrics } from '@/lib/seolab/strategySource';
+import { savedVolumes, mergeMetrics } from '@/lib/seolab/volume';
 import { methodNotAllowed } from '../../_lib/http';
 
 export const runtime = 'nodejs';
@@ -78,7 +79,9 @@ export async function GET() {
     // (default 3), so their full data is collected while there is time to wait out a resting country.
     const promptAhead = Math.max(0, Number(process.env.LAB_PROMPT_DAYS_AHEAD ?? 3)) * 86_400_000;
     const promptKeywords = [...new Set<string>(upcoming.filter((b: any) => Number.isFinite(b.t) && b.t <= now + promptAhead).map((b: any) => b.kw))].filter((k) => keywords.includes(k));
-    return NextResponse.json({ keywords, termsKeywords, promptKeywords, keptTerms: kept, haveSerp, notes, source: fromLab ? 'lab strategy' : `production strategy ${s.label}`, period: s.period, pending: !!s.pending });
+    // The strategy's own New / Refresh for each keyword, shown next to it on the Prompts list.
+    const marks = planMarks(plan, keywords);
+    return NextResponse.json({ keywords, termsKeywords, promptKeywords, keptTerms: kept, haveSerp, notes, planMarks: marks, planMetrics: mergeMetrics(planMetrics(plan, keywords), await savedVolumes(keywords).catch(() => ({}))), source: fromLab ? 'lab strategy' : `production strategy ${s.label}`, period: s.period, pending: !!s.pending });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }

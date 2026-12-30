@@ -109,3 +109,56 @@ export function clientQuestionLines(keyword: string, insights: { overview?: stri
   const unique = lines.filter((l, i) => lines.findIndex((m) => similarity(m, l) >= 0.8) === i);
   return keyword ? relevantTo(keyword, unique, (l) => l, limit) : unique.slice(0, limit);
 }
+
+// Acronyms with more than one meaning. When a keyword's only distinctive word is one of these, a text that uses the
+// acronym in another sense is off topic, even though the word matches (29 Dec 2026, "apr filing": an ITIN fact with
+// "Apr 30" in it, "how to open apr file", "What is APR report in BPO?"). `other` = words of the other senses;
+// a text naming one of them is kept only when it also names a word of the right sense.
+const AMBIGUOUS: Record<string, { sense: RegExp; other: RegExp }> = {
+  apr: {
+    sense: /\b(annual performance|rbi|reserve bank|odi|overseas (direct )?investment|fema|jv|wos|joint venture|wholly[- ]owned|authori[sz]ed dealer|ad bank|uin|foreign entity|step[- ]down)\b/i,
+    other: /\b(bpo|loan|loans|credit|card|cards|interest|percentage|mortgage|apy|open|opener|extension|format of the file|\.apr|auto ?cad|arcgis|software)\b/i,
+  },
+};
+const MONTH = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s*[-–]?\s*\d{1,2}\b|\b\d{1,2}\s*(apr|april)\b|\b(jan|feb|mar)[a-z]*\.?\s*\d{0,2}\s*(-|–|to|through)\s*apr/i;
+
+/** True when `text` uses the keyword's ambiguous acronym in another sense (a month, a file type, a loan rate, BPO). */
+export function offSense(keyword: string, text: string): boolean {
+  const { distinctive } = topicWords(keyword);
+  const amb = distinctive.filter((w) => AMBIGUOUS[w]);
+  if (!amb.length || amb.length < distinctive.length) return false; // another distinctive word carries the topic
+  const t = String(text || '');
+  return amb.every((w) => {
+    const a = AMBIGUOUS[w];
+    if (a.sense.test(t)) return false;
+    if (a.other.test(t)) return true;
+    // The acronym only as a month ("Jan 15 - Apr 30", "30 Apr"): no use of it as the topic is left.
+    const left = t.replace(new RegExp(MONTH.source, 'gi'), ' ');
+    return !new RegExp(`(^|[^a-z0-9])${w}([^a-z0-9]|$)`, 'i').test(left);
+  });
+}
+
+/** A page or text on the keyword's subject: a word of the keyword (or, for an ambiguous acronym, a word of its right
+ *  sense such as "annual performance" for APR) and no sign of another sense. */
+/** True when a whole ranking PAGE is about the acronym's other sense, so its words must not become coverage terms:
+ *  IIFL's gold-loan "What is APR" page passed the topic check for "apr filing" because it says "APR" throughout (lab,
+ *  30 Dec 2026). The title and address decide first; a long page body can mention both senses ("RBI" on a loan page),
+ *  so there the other sense must clearly outweigh the keyword's sense. */
+export function offSensePage(keyword: string, title: string, url: string, text: string): boolean {
+  const { distinctive } = topicWords(keyword);
+  const amb = distinctive.filter((w) => AMBIGUOUS[w]);
+  if (!amb.length || amb.length < distinctive.length) return false;
+  const head = `${title || ''} ${String(url || '').replace(/^https?:\/\/[^/]+/i, '').replace(/[-_/.]+/g, ' ')}`;
+  if (amb.every((w) => AMBIGUOUS[w].sense.test(head))) return false;
+  if (amb.every((w) => AMBIGUOUS[w].other.test(head))) return true;
+  const body = String(text || '').slice(0, 20000);
+  const count = (re: RegExp) => (body.match(new RegExp(re.source, 'gi')) || []).length;
+  return amb.every((w) => { const sense = count(AMBIGUOUS[w].sense), other = count(AMBIGUOUS[w].other); return sense < 3 && other >= Math.max(3, 2 * sense); });
+}
+
+export function onSubject(keyword: string, text: string): boolean {
+  const t = String(text || '');
+  if (offSense(keyword, t)) return false;
+  if (topicScore(keyword, t) > 0) return true;
+  return topicWords(keyword).distinctive.some((w) => AMBIGUOUS[w]?.sense.test(t));
+}

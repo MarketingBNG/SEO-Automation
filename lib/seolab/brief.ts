@@ -7,15 +7,18 @@
 //   - Search Console + internal links: same free sources as production
 // Production lib/researchBrief.ts is imported for formatting only and is never modified.
 import { researchKeywords, listSites, getSiteRankings } from '@/lib/seranking';
-import { liveSearch, getTermsForKeyword } from '@/lib/openserp/adapters';
+import { liveSearch, getTermsForKeyword, isGoogleHost } from '@/lib/openserp/adapters';
 import { cleanAiOverview } from '@/lib/openserp/aiOverview';
 import { isEngineLink } from '@/lib/openserp/terms';
 import { querySearchAnalytics, comparisonRanges } from '@/lib/searchConsole';
 import { searchPosts } from '@/lib/site';
 import { formatBrief, peopleAlsoAsk } from '@/lib/researchBrief';
 import { narrowCloneTerms } from './termSelect';
+import { offSense } from './promptHygiene';
 import { pickLinkCandidates } from './linkPick';
 import { getSerpSnapshot } from './serpStore';
+import { savedResearch } from './savedApi';
+import { keptTermsForKeyword } from '@/lib/openserp/terms';
 
 // The rank check's saved Google India SERP (seolab_serp_snapshots), in the clone's liveSearch shape (the
 // same shape SerpHouse gives production). Used when a live search cannot run (data budget, captchas), so
@@ -35,7 +38,7 @@ async function savedIndiaSerp(keyword) {
         ai_overview: (() => {
           const c = d.aiOverview?.text ? cleanAiOverview(d.aiOverview.text) : null;
           if (!c?.text) return undefined;
-          const refs = (d.aiOverview.sources || []).map((x) => ({ link: x.url, title: x.title }));
+          const refs = (d.aiOverview.sources || []).filter((x) => x.url && !isGoogleHost(x.url)).map((x) => ({ link: x.url, title: x.title }));
           return { contents: [{ snippet: c.text }], references: [...refs, ...c.sources.filter((s) => !refs.some((r) => String(r.title || '').toLowerCase() === s.toLowerCase())).map((title) => ({ link: '', title }))] };
         })(),
       },
@@ -76,13 +79,38 @@ function distinctiveTerms(keyword) {
 // Same task list and timeouts as production gatherBrief; `only` limits the run to some sources.
 // Differences: serp/serpIndia and surfer come from the clones, and nothing is written anywhere
 // (production records PAA questions into the question bank; the lab run is read-only).
-export async function gatherLabBrief(keyword, { includeSurfer = true, only }: any = {}) {
+// saved: true builds the brief from data already saved only (no Google search, no SE Ranking research call, no page
+// read), for the SEO / AEO / GEO / SXO boxes shown when a keyword is opened before its prompt is built (30 Dec 2026).
+// A part with nothing saved is left out and named in notes; the free sources (site search, Search Console, SE Ranking
+// project rankings) are read as usual.
+export async function gatherLabBrief(keyword, { includeSurfer = true, only, saved = false }: any = {}) {
   const brief: any = {
     keyword,
     notes: [],
     suppliers: { serp: 'openserp-clone', serpIndia: 'openserp-clone', surfer: 'openserp-clone', keywordData: 'seranking', tracked: 'seranking', ownRankings: 'search-console', internalLinks: 'site' },
   };
   const terms = distinctiveTerms(keyword);
+
+  const savedTasks = {
+    keywordData: async () => {
+      const [related, questions, similar, longtail] = await Promise.all([
+        savedResearch('related', keyword, 15), savedResearch('questions', keyword, 12), savedResearch('similar', keyword, 15), savedResearch('longtail', keyword, 15),
+      ]);
+      if (!related && !questions && !similar && !longtail) throw new Error('not collected yet');
+      return { related: related || [], questions: questions || [], similar: similar || [], longtail: longtail || [] };
+    },
+    serp: async () => liveSearch({ q: keyword, loc: 'United States', savedHours: SAVED_HOURS }),
+    serpIndia: async () => (await savedIndiaSerp(keyword)) || liveSearch({ q: keyword, loc: 'India', savedHours: SAVED_HOURS }),
+    ...(includeSurfer
+      ? {
+          surfer: async () => {
+            const kept = await keptTermsForKeyword(keyword);
+            if (!kept) throw new Error('not collected yet');
+            return narrowCloneTerms(kept, { keyword });
+          },
+        }
+      : {}),
+  };
 
   const tasks = {
     // One after the other: SE Ranking tends to stall when two research calls run at once.
@@ -166,16 +194,32 @@ export async function gatherLabBrief(keyword, { includeSurfer = true, only }: an
   // Google searches go through rotating proxy addresses, and Google often shows a captcha to several in a row (one
   // US test: 4 captchas, the 5th address worked at 110 s). Each try takes 7-19 s plus a gap, so the 6 tries need
   // about 2.5 minutes; 65 s left the US results "unavailable". All tasks run at once, inside the route's 300 s.
-  const timeouts = { tracked: 70000, surfer: 170000, serp: 170000, serpIndia: 170000, keywordData: 80000, internalLinks: 45000 };
-  const entries = Object.entries(tasks).filter(([name]) => !only || only.includes(name));
+  const timeouts = saved
+    ? { tracked: 20000, ownRankings: 20000, internalLinks: 20000 }
+    : { tracked: 70000, surfer: 170000, serp: 170000, serpIndia: 170000, keywordData: 80000, internalLinks: 45000 };
+  const entries = Object.entries(saved ? { ...tasks, ...savedTasks } : tasks).filter(([name]) => !only || only.includes(name));
   const settled = await Promise.allSettled(entries.map(([name, fn]) => withTimeout(fn(), timeouts[name] || 30000, name)));
   settled.forEach((r, i) => {
     const name = entries[i][0];
     if (r.status === 'fulfilled') brief[name] = r.value;
     else brief.notes.push(`${name} unavailable: ${r.reason?.message || r.reason}`);
   });
+  dropOffSense(brief, keyword);
   brief.peopleAlsoAsk = peopleAlsoAsk(brief);
   return brief;
+}
+
+// Questions and searches that use the keyword's acronym in another sense leave the brief once, here, so the keyword
+// plan, the prompt and the lab view all see the same list (lib/seolab/promptHygiene.ts offSense).
+function dropOffSense(brief, keyword) {
+  const keep = (text) => !offSense(keyword, String(text || ''));
+  for (const serp of [brief.serp, brief.serpIndia]) {
+    const r = serp?.results?.results;
+    if (r && Array.isArray(r.people_also_ask)) r.people_also_ask = r.people_also_ask.filter((q) => keep(q?.question));
+    if (r && Array.isArray(r.related_searches)) r.related_searches = r.related_searches.filter((q) => keep(typeof q === 'string' ? q : q?.query || q?.text));
+  }
+  const kd = brief.keywordData;
+  if (kd) for (const k of ['related', 'questions', 'similar', 'longtail']) if (Array.isArray(kd[k])) kd[k] = kd[k].filter((q) => keep(q?.keyword));
 }
 
 // The same prompt text production puts in front of the writer, built from the lab brief.

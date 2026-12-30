@@ -266,14 +266,20 @@ async function buttonAllowance(dayStart: number): Promise<number> {
   const mb = Math.min(EXTRA_BUTTON_MB, Math.max(0, Number(stored?.value?.mb) || 0));
   return mb ? Math.max(0, Number(stored?.value?.baseBytes) || 0) + mb * MB : 0;
 }
-// The admin's one-day extra: once a day, EXTRA_BUTTON_MB on top of what was used so far today. false when already added.
-export async function addExtraToday(by: string, usedTodayBytes: number): Promise<boolean> {
+// The admin's one-day extra: once a day, EXTRA_BUTTON_MB on top of what was used so far today.
+// A smaller extra already given today (the button gave 30 MB before 29 Dec 2026, or a hand-set value) is topped up
+// to EXTRA_BUTTON_MB on the same base, so the day's extra never passes EXTRA_BUTTON_MB in all. Refused only when today
+// already has the full amount; `mb` is then what today has, so the message names the real figure.
+export async function addExtraToday(by: string, usedTodayBytes: number): Promise<{ added: boolean; mb: number; addedMb: number }> {
   const { kvGet, kvSet } = await import('@/lib/seolab/store');
   const key = extraKey(todayStart());
-  if (Number((await kvGet<{ mb: number }>(key))?.value?.mb) > 0) return false;
-  await kvSet(key, { mb: EXTRA_BUTTON_MB, baseBytes: Math.max(0, usedTodayBytes), by, at: new Date().toISOString() });
+  const stored = (await kvGet<{ mb: number; baseBytes?: number }>(key))?.value;
+  const had = Math.max(0, Number(stored?.mb) || 0);
+  if (had >= EXTRA_BUTTON_MB) return { added: false, mb: had, addedMb: 0 };
+  const baseBytes = had ? Math.max(0, Number(stored?.baseBytes) || 0) : Math.max(0, usedTodayBytes);
+  await kvSet(key, { mb: EXTRA_BUTTON_MB, baseBytes, by, at: new Date().toISOString(), ...(had ? { toppedUpFromMb: had } : {}) });
   budgetCache = null;
-  return true;
+  return { added: true, mb: EXTRA_BUTTON_MB, addedMb: EXTRA_BUTTON_MB - had };
 }
 
 async function wsGet(path: string, token: string): Promise<any> {

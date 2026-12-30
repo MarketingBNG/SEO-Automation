@@ -6,6 +6,7 @@
 import { NextResponse } from 'next/server';
 import { gatherLabBrief, formatLabBrief } from '@/lib/seolab/brief';
 import { methodNotAllowed } from '../../_lib/http';
+import { PROMPT_TERMS } from '@/lib/seolab/termSelect';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
@@ -33,7 +34,8 @@ export async function GET(req: Request) {
         tracked: brief.tracked?.length || 0,
         ownRankings: brief.ownRankings?.length || 0,
         internalLinks: brief.internalLinks?.length || 0,
-        surferTerms: brief.surfer?.terms?.length || 0,
+        surferTerms: Math.min(PROMPT_TERMS, brief.surfer?.terms?.length || 0),
+        surferShortlist: brief.surfer?.terms?.length || 0,
       },
       text: formatLabBrief(brief),
     });

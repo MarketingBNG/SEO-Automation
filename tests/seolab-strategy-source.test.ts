@@ -3,9 +3,9 @@ import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 
 process.env.DATABASE_URL ||= 'postgresql://test@127.0.0.1:1/test';
-let pickLabStrategy: any, istToday: any, labStrategyLabel: any;
+let pickLabStrategy: any, istToday: any, labStrategyLabel: any, planMarks: any, planMetrics: any;
 before(async () => {
-  ({ pickLabStrategy, istToday, labStrategyLabel } = await import('../lib/seolab/strategySource'));
+  ({ pickLabStrategy, istToday, labStrategyLabel, planMarks, planMetrics } = await import('../lib/seolab/strategySource'));
 });
 
 const row = (id: number, status: string, start: string, end: string, period = `${start} to ${end}`) => ({ id, status, period, plan_json: '{}', start_date: start, end_date: end });
@@ -56,4 +56,41 @@ test('failed, stopped or superseded strategies and ones without a plan are never
 test('today is the India date: 7 pm UTC on 28 Dec is already 29 Dec in India', () => {
   assert.equal(istToday(new Date('2026-12-28T19:00:00Z')), '2026-12-29');
   assert.equal(istToday(new Date('2026-12-28T18:00:00Z')), '2026-12-28');
+});
+
+test('planMarks: the strategy\'s own New / Refresh for each keyword, as a path', () => {
+  const plan = {
+    keywords: [
+      { keyword: 'EIN number', newOrRefresh: 'refresh', refreshUrl: 'https://usaindiacfo.com/insights/ein-number-india/' },
+      { keyword: 'cfo companies', newOrRefresh: 'new', refreshUrl: '' },
+      { keyword: 'pfic tax', newOrRefresh: 'refresh', refreshUrl: '' },
+    ],
+    blogPlan: { calendar: [
+      { mainKeyword: 'APR filing', refreshUrl: 'https://usaindiacfo.com/insights/apr-filing/' },
+      { mainKeyword: 'cfo companies', refreshUrl: '' },
+      { mainKeyword: 'ein number', refreshUrl: '' },
+    ] },
+  };
+  const m = planMarks(plan, ['apr filing', 'ein number', 'cfo companies', 'pfic tax', 'form d']);
+  assert.deepEqual(m['apr filing'], { decision: 'refresh', url: '/insights/apr-filing/' });
+  assert.deepEqual(m['ein number'], { decision: 'refresh', url: '/insights/ein-number-india/' });
+  assert.deepEqual(m['cfo companies'], { decision: 'new', url: '' });
+  assert.deepEqual(m['pfic tax'], { decision: 'new', url: '' }, 'refresh without an address counts as new');
+  assert.equal(m['form d'], undefined, 'a keyword the strategy does not list gets no mark');
+});
+
+test('planMetrics: SE Ranking volume and difficulty as the strategy saved them, no new call', () => {
+  const plan = { keywords: [
+    { keyword: 'APR filing', volumeUs: { value: 90, source: 'SE Ranking' }, volumeIndia: { value: 1300, source: 'SE Ranking' }, difficulty: { value: 12 } },
+    { keyword: 'us gst rate', volumeUs: { value: 320 }, volumeIndia: { value: null, missing: 'no data' }, difficulty: { value: null } },
+    { keyword: 'itin', volumeUs: { value: null }, volumeIndia: { value: null }, difficulty: { value: null } },
+    { keyword: 'ein number', volumeUs: 5400 },
+  ] };
+  const m = planMetrics(plan, ['apr filing', 'us gst rate', 'itin', 'ein number', 'form d']);
+  assert.deepEqual(m['apr filing'], { us: 90, india: 1300, kd: 12 });
+  assert.deepEqual(m['us gst rate'], { us: 320, india: null, kd: null }, 'missing values stay empty, never 0');
+  assert.equal(m.itin, undefined, 'no number at all: no entry');
+  assert.deepEqual(m['ein number'], { us: 5400, india: null, kd: null }, 'a plain number is read too');
+  assert.equal(m['form d'], undefined);
+  assert.deepEqual(planMetrics({ keywords: [{ keyword: 'apr filing' }] }, ['apr filing']), {}, 'a trimmed plan gives nothing');
 });

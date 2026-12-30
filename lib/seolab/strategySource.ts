@@ -50,3 +50,56 @@ export async function labProductionStrategy(now = new Date()): Promise<LabStrate
 
 // How the lab names the plan it uses, on its pages and in the writer prompt.
 export const labStrategyLabel = (p: LabStrategyPick) => (p ? `${p.row.period || 'strategy'}${p.pending ? ' (pending review, not approved yet)' : ' (approved)'}` : '');
+
+// What the strategy itself decided for each keyword: a new post, or a refresh of a page already on the site (the
+// calendar's refreshUrl, else the keyword table's newOrRefresh and refreshUrl). Shown next to each keyword in the
+// lab (user, 29 Dec 2026). The address is kept as a path (/insights/apr-filing/). A keyword the strategy does not
+// list gets no mark. Pure, for tests.
+export type PlanMark = { decision: 'refresh' | 'new'; url: string };
+const pathOf = (u: unknown) => {
+  const s = String(u || '').trim();
+  if (!s) return '';
+  try { return new URL(s, 'https://usaindiacfo.com').pathname; } catch { return s; }
+};
+export function planMarks(plan: any, keywords: string[]): Record<string, PlanMark> {
+  const clean = (k: unknown) => String(k || '').toLowerCase().trim();
+  const out: Record<string, PlanMark> = {};
+  const want = new Set(keywords.map(clean));
+  for (const b of plan?.blogPlan?.calendar || []) {
+    const k = clean(b?.mainKeyword);
+    if (!want.has(k) || out[k]?.decision === 'refresh') continue;
+    const url = pathOf(b?.refreshUrl);
+    out[k] = url ? { decision: 'refresh', url } : { decision: 'new', url: '' };
+  }
+  for (const r of plan?.keywords || []) {
+    const k = clean(r?.keyword);
+    if (!want.has(k) || out[k]?.decision === 'refresh') continue;
+    const url = pathOf(r?.refreshUrl);
+    if (r?.newOrRefresh === 'refresh' && url) out[k] = { decision: 'refresh', url };
+    else if (!out[k]) out[k] = { decision: 'new', url: '' };
+  }
+  return out;
+}
+
+// The search data the strategy already holds for each keyword: SE Ranking's US and India monthly volume and its
+// difficulty, saved in the keyword table when the strategy was built (lib/strategy/generate.ts buildPlan). The lab
+// showed none of it (user, 30 Dec 2026). No new SE Ranking call: read from the plan. A value is a number, or null
+// when SE Ranking had none (the strategy leaves India volume and difficulty empty for keywords the site already
+// ranks for). Keywords without any number get no entry. Pure, for tests.
+export type PlanMetric = { us: number | null; india: number | null; kd: number | null };
+export function planMetrics(plan: any, keywords: string[]): Record<string, PlanMetric> {
+  const clean = (k: unknown) => String(k || '').toLowerCase().trim();
+  const num = (m: any): number | null => {
+    const v = m && typeof m === 'object' ? m.value : m;
+    return typeof v === 'number' && Number.isFinite(v) ? v : null;
+  };
+  const want = new Set(keywords.map(clean));
+  const out: Record<string, PlanMetric> = {};
+  for (const r of plan?.keywords || []) {
+    const k = clean(r?.keyword);
+    if (!want.has(k) || out[k]) continue;
+    const m = { us: num(r?.volumeUs), india: num(r?.volumeIndia), kd: num(r?.difficulty) };
+    if (m.us !== null || m.india !== null || m.kd !== null) out[k] = m;
+  }
+  return out;
+}

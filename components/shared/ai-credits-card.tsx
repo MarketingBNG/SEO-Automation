@@ -27,6 +27,7 @@ const FEATURE: Record<string, string> = {
   competitors: 'Competitor research',
   outreach: 'Outreach',
   'manual-guide': 'Manual guide',
+  'seolab-site-check': 'SEO Lab site check',
   other: 'Other',
 };
 

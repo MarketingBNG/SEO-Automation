@@ -63,8 +63,21 @@ export async function runLabDaily(log: DailyLog = console.log): Promise<DailySum
   out.keywords = keywords.length;
   log(`${keywords.length} keyword(s) in priority order; terms for ${termsKeywords.length}; prompts ahead for ${promptKeywords.length}`);
 
+  // 2b. SE Ranking search volume for keywords with none kept (lib/seolab/volume.ts): one request per market for all of
+  // them, about 100 credits each, kept 30 days, within the monthly cap. No request when every keyword is kept.
+  try {
+    const { fetchMissingVolumes } = await import('./volume');
+    const v = await fetchMissingVolumes(keywords);
+    log(`volume: ${v.due ? `${v.fetched} of ${v.due} keyword(s) fetched, ${v.credits} credits` : 'all kept, no request'}; ${v.spentThisMonth} of ${v.cap} credits used this month${v.stopped ? `; ${v.stopped}` : ''}`);
+  } catch (e: any) {
+    log(`volume: failed: ${e?.message || e}`);
+  }
+
   // 3. Rank check with history and drop alerts.
   const today = istDay();
+  // Keywords whose Google page this run saved: their terms read that saved page (no search, no proxy data), so they
+  // join step 4 even though the keyword list above was read before the page existed (29 Dec 2026: 4 of 10 got none).
+  const savedNow: string[] = [];
   for (const kw of keywords) {
     const prev = await getSerpSnapshot(kw, 'google', 'IN').catch(() => null);
     const before = prev && !prev.degraded && istDay(new Date(prev.fetchedAt).getTime()) !== today ? (prev.row?.position ?? null) : null;
@@ -76,6 +89,7 @@ export async function runLabDaily(log: DailyLog = console.log): Promise<DailySum
     log('rank ', JSON.stringify(kw), err ? `ERROR ${err}` : row?.position ? `#${row.position}` : `not in top ${row?.checked ?? row?.resultsSeen ?? '?'}`, note);
     if (row && !err && !r.body.degraded) {
       out.ranked++;
+      savedNow.push(kw);
       await kvUpdate<{ day: string; position: number | null }[]>(`lab-rank-history:${kw.toLowerCase()}`, [], (h) => [...h.filter((x) => x.day !== today), { day: today, position: row.position ?? null }].slice(-120));
       const drop = rankDrop(before, row);
       if (drop) out.alerts.push({ keyword: kw, before: before as number, after: row.position ?? null, drop });
@@ -89,7 +103,7 @@ export async function runLabDaily(log: DailyLog = console.log): Promise<DailySum
 
   // 4. Terms for the blogs due soon.
   if (!out.stopped) {
-    for (const kw of termsKeywords) {
+    for (const kw of [...new Set([...termsKeywords, ...savedNow])]) {
       const t = await call(termsGET, `/api/seolab/terms?keyword=${encodeURIComponent(kw)}&wait=1`);
       log('terms', JSON.stringify(kw), t.body.error ? `ERROR ${t.body.error}` : `${t.body.terms?.length ?? 0} terms from ${t.body.pages?.length ?? 0} pages`);
       if (!t.body.error) out.terms++;

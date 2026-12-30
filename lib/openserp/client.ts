@@ -96,6 +96,9 @@ async function searchOnce(engine: Engine, text: string, o: SearchOpts = {}): Pro
   if (o.region) q.set('region', o.region);
   if (o.site) q.set('site', o.site);
   if (o.extract) q.set('extract', String(Math.min(5, o.extract)));
+  // Never open a Google redirect link (/goto, /url): the OpenSerp server's own setting (resolve_urls: true) made it
+  // request each one. The lab finds the page from the url= value, Google's breadcrumb or the site's sitemap instead.
+  if (engine === 'google') q.set('resolve_urls', '0');
   // Strict Webshare-only, with rotation and bypass (the design in lib/seolab/indiaRankPolicy.ts):
   //  - every search leaves through an address from the Webshare API list; with none, it is refused,
   //    never sent from this network (OpenSerp has no global proxy, so no header would mean direct)

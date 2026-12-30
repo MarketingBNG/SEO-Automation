@@ -128,7 +128,8 @@ VOICE (USAIndiaCFO blog house style): ${voiceGuidelines}
   whose headings read as the reader's questions in the order they arise, real HTML tables for comparisons, rates,
   thresholds and deadlines, a common-mistakes or recommended-practices section where relevant, and
   a REQUIRED FAQ section near the end: an <h2>Frequently Asked Questions</h2> with 2-4 real reader
-  questions as <h3>s (at least 3 from Google's "People also ask" list in the research brief whenever 3
+  questions as <h3>s for a new post (a refresh keeps the live post's FAQ questions still asked, then adds
+  the plan's) (at least 3 from Google's "People also ask" list in the research brief whenever 3
   relevant ones exist), each answered directly in about 40-60 words, not repeating the body. When PAA
   is thin, fill from approved real client questions below, then the question searches in the brief.
   Keep Google's wording (fix only grammar) and use only questions that genuinely fit the topic.
@@ -157,7 +158,7 @@ VOICE (USAIndiaCFO blog house style): ${voiceGuidelines}
   individualized tax/legal advice.
 - Length: match what the pages ranking now cover. The request gives a LENGTH TARGET measured from the
   current top results; aim for it. Without one, about ${maxWords} words. Never more than ${maxWords}
-  words in any case. Never pad, and cut
+  words, except a refresh, whose LENGTH TARGET already allows for the live post it replaces. Never pad, and cut
   background, generic definitions and repeated caveats before adding words. But completeness beats
   length: never shorten a rule by dropping its conditions, limits, timing, exceptions or the steps
   around it (see COMPLETENESS in the playbook). If the topic cannot be covered fully within the

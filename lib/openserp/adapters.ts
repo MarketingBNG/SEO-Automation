@@ -71,7 +71,7 @@ function shapeLive(r: any) {
   };
 }
 
-const isGoogleHost = (u: string) => /(^|\.)(google\.[a-z.]{2,6}|googleusercontent\.com|gstatic\.com|youtube\.com)$/i.test(hostOf(unwrapRedirect(u)) || '');
+export const isGoogleHost = (u: string) => /(^|\.)(google\.[a-z.]{2,6}|googleusercontent\.com|gstatic\.com|youtube\.com)$/i.test(hostOf(unwrapRedirect(u)) || '');
 
 export { cleanAiOverview } from './aiOverview';
 

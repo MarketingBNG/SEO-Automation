@@ -10,6 +10,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { checkRank } from '@/lib/openserp/rank';
 import { usage } from '@/lib/openserp/guard';
 import { searchAll, type Feature } from '@/lib/openserp/client';
+import { isGoogleHost, cleanAiOverview } from '@/lib/openserp/adapters';
 import { publicHost } from '@/lib/siteConnector';
 import { getSerpSnapshot, saveSerpSnapshot } from '@/lib/seolab/serpStore';
 import { finishWithin, PENDING } from '@/lib/seolab/longRequest';
@@ -42,6 +43,16 @@ function serpDetail(r: { results: { rank: number; title: string; url: string; do
   };
 }
 
+// The AI answer without the page around it: the clone can take AI Mode's whole column, so Google's footer links
+// (support, privacy, terms, legal) and button labels came in as "Cited sources" and text (29 Dec 2026). Applied when a
+// result is saved and when an older save is served, so both look the same.
+function tidyAi<T extends { aiOverview?: { text: string; sources: { title: string; url: string }[] } | null } | null | undefined>(d: T): T {
+  if (!d?.aiOverview) return d;
+  const text = cleanAiOverview(d.aiOverview.text || '').text;
+  const sources = (d.aiOverview.sources || []).filter((x) => x.url && !isGoogleHost(x.url));
+  return { ...d, aiOverview: text || sources.length ? { text, sources } : null };
+}
+
 export async function GET(req: NextRequest) {
   const keyword = (req.nextUrl.searchParams.get('keyword') || '').trim();
   const domain = (req.nextUrl.searchParams.get('domain') || '').trim() || publicHost();
@@ -64,7 +75,7 @@ export async function GET(req: NextRequest) {
     ? Date.now() - new Date(existing.fetchedAt).getTime() < TTL_MS && istDay(existing.fetchedAt) === istDay(Date.now())
     : false;
   if (!forceFresh && existing && isFresh && !existing.degraded) {
-    return NextResponse.json({ row: existing.row, serp: existing.serp, usage: await usage().catch(() => null), cached: true, fetchedAt: existing.fetchedAt });
+    return NextResponse.json({ row: existing.row, serp: tidyAi(existing.serp), usage: await usage().catch(() => null), cached: true, fetchedAt: existing.fetchedAt });
   }
 
   // The live check, as before. It can take minutes (a captcha, then a new home IP), longer than Cloudflare's 100 s,
@@ -85,7 +96,7 @@ export async function GET(req: NextRequest) {
       const serpRaw = await searchAll(keyword, { limit: rows[0]?.depth ?? 30, region: 'IN' }, [...engines]).catch(() => []);
       const best = serpRaw.find((x) => x.engine === 'google' && !x.error) || serpRaw.find((x) => !x.error);
       const row = rows[0] ?? null;
-      const detail = serpDetail(best);
+      const detail = tidyAi(serpDetail(best));
 
       // The live check failed but an earlier good result exists: keep it (not overwritten) and say why.
       if ((!row || row.error) && existing && !existing.degraded) {

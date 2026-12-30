@@ -17,10 +17,11 @@ import { LabStrategyCard } from './seolab-strategy';
 import { useRole } from '@/hooks/use-role';
 import { StatusTag, type Tone } from '@/components/shared/status-dot';
 import { StatusBadge } from '@/components/shared/status-badge';
+import { narrowCloneTerms, PROMPT_TERMS } from '@/lib/seolab/termSelect';
 
 type RankRow = { keyword: string; engine: string; position: number | null; url: string | null; checked: number; error?: string };
 type SerpDetail = {
-  organic: { position: number; title: string; url: string; domain: string; snippet: string }[];
+  organic: { position: number; title: string; url: string; domain: string; snippet: string; displayUrl?: string }[];
   peopleAlsoAsk: { question: string; answer: string }[];
   relatedSearches: string[];
   aiOverview: { text: string; sources: { title: string; url: string }[] } | null;
@@ -183,11 +184,20 @@ export default function SeoLabTab() {
   const [serverSerp, setServerSerp] = useState<string[]>([]);
   // Per-keyword Retry (employees and admin): 'busy' while it runs, else the last message ('' = none).
   const [retrying, setRetrying] = useState<Record<string, string>>({});
+  // Site check (lib/seolab/siteMatch.ts): per keyword, does usaindiacfo.com already cover it (refresh), or does it
+  // need a new post with a distinct angle, or a new post. Claude Opus 5.5 decides, once per keyword list.
+  const [siteCheck, setSiteCheck] = useState<any>(null);
+  // What the strategy itself planned for each keyword (New, or Refresh of a page on the site): from the keyword list.
+  const [planMark, setPlanMark] = useState<Record<string, { decision: string; url: string }>>({});
+  const [planMetric, setPlanMetric] = useState<Record<string, PlanMetric>>({});
   const [listError, setListError] = useState('');
   const [view, setView] = useState<Record<string, '' | 'coverage' | 'serp' | 'lab' | 'check'>>({});
   // Full-brief lab prompts: production-style writer prompt per keyword, built server-side from
   // SE Ranking (real) + the SERPHouse/Surfer clones. Fetched on demand, one keyword at a time.
   const [labBusy, setLabBusy] = useState<Record<string, boolean>>({});
+  const [labPeek, setLabPeek] = useState<Record<string, 'loading' | 'none'>>({});
+  // The pillar boxes from data already saved (no search, no paid call), for a keyword with no prompt built yet.
+  const [labPreview, setLabPreview] = useState<Record<string, { sections: LabSections; missing: string[]; serpSavedAt: string | null; serpIndiaSavedAt: string | null }>>({});
   const [labPrompts, setLabPrompts] = useState<Record<string, { prompt: string; finalPrompt?: string; info: string; sections?: LabSections; keywordPlan?: unknown; collecting?: boolean }>>({});
   const [showTable, setShowTable] = useState(false);
   const [query, setQuery] = useState('');
@@ -260,6 +270,8 @@ export default function SeoLabTab() {
         if (r.body.source) setKwSource(String(r.body.source));
         setKeywords(list);
         if (r.body.notes && typeof r.body.notes === 'object') setKwNotes(r.body.notes);
+        setPlanMark(r.body.planMarks && typeof r.body.planMarks === 'object' ? r.body.planMarks : {});
+        setPlanMetric(r.body.planMetrics && typeof r.body.planMetrics === 'object' ? r.body.planMetrics : {});
         setServerKept(Array.isArray(r.body.keptTerms) ? r.body.keptTerms : []);
         setServerSerp(Array.isArray(r.body.haveSerp) ? r.body.haveSerp : []);
         setPrompts(list.map((kw) => ({ keyword: kw })));
@@ -267,6 +279,45 @@ export default function SeoLabTab() {
       .catch((e) => { if (!cancelled) setListError(String(e?.message || e)); });
     return () => { cancelled = true; };
   }, []);
+
+  // The site check loads with the keyword list and starts by itself the first time for this list (one Claude
+  // call for all keywords); while it runs the page asks again every 20 s. Recheck site (admin) runs it again.
+  const keywordList = keywords.join('|');
+  useEffect(() => {
+    if (!keywordList) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = async (first: boolean) => {
+      try {
+        let r = await labFetch('/api/seolab/site-check', { cache: 'no-store' });
+        if (cancelled) return;
+        if (r.ok && r.body?.check?.status === 'none' && first) r = await labFetch('/api/seolab/site-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        if (cancelled) return;
+        if (r.ok && r.body?.check) setSiteCheck(r.body.check);
+        else if (!r.ok) setSiteCheck({ status: 'failed', error: r.body?.error || `HTTP ${r.status}` });
+        if (r.ok && r.body?.check?.status === 'running') timer = setTimeout(() => void load(false), 20_000);
+      } catch (e: any) {
+        if (!cancelled) setSiteCheck({ status: 'failed', error: String(e?.message || e) });
+      }
+    };
+    void load(true);
+    return () => { cancelled = true; if (timer) clearTimeout(timer); };
+  }, [keywordList]);
+  async function recheckSite() {
+    try {
+      const r = await labFetch('/api/seolab/site-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ force: true }) });
+      if (!r.ok) { toast(r.body?.error || `HTTP ${r.status}`); return; }
+      setSiteCheck(r.body.check);
+      const poll = async () => {
+        const g = await labFetch('/api/seolab/site-check', { cache: 'no-store' }).catch(() => null);
+        if (g?.ok && g.body?.check) setSiteCheck(g.body.check);
+        if (g?.ok && g.body?.check?.status === 'running') setTimeout(() => void poll(), 20_000);
+      };
+      setTimeout(() => void poll(), 20_000);
+    } catch (e: any) {
+      toast(String(e?.message || e));
+    }
+  }
 
   const LAB_PROMPTS_KEY = 'seolab_lab_prompts_v1';
   useEffect(() => {
@@ -343,20 +394,7 @@ export default function SeoLabTab() {
       const json = res.body;
       const failed = labError(res);
       if (failed) throw new Error(failed);
-      const s = json.summary || {};
-      const info = [
-        s.finalChars ? `final prompt ${s.finalChars.toLocaleString()} chars (brief ${(s.promptChars || json.prompt.length).toLocaleString()})` : `${(s.promptChars || json.prompt.length).toLocaleString()} chars`,
-        `${s.secondaryKeywords ?? 0} secondary keywords`,
-        `${s.questions ?? 0} questions`,
-        `${s.surferTerms ?? 0} coverage terms`,
-        s.lengthTarget ? `length ${s.lengthTarget.min}-${s.lengthTarget.max} (median ${s.lengthTarget.median})` : 'no length target',
-        `${s.factsReused ?? 0} verified facts reused`,
-        `CTA: ${s.cta?.service || '—'}`,
-        ...(json.builtAt ? [`built ${new Date(json.builtAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST`] : []),
-      ].join(' · ')
-        + (json.serpIndiaSavedAt ? ` · Google India SERP from the rank check saved ${new Date(json.serpIndiaSavedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} (live search not run)` : '')
-        + (json.notes?.length ? ` · Unavailable: ${json.notes.join('; ')}` : '');
-      setLabPrompts((m) => ({ ...m, [kw]: { prompt: json.prompt, finalPrompt: json.finalPrompt, info, sections: json.sections, keywordPlan: json.keywordPlan } }));
+      applyPrompt(kw, json);
       toast(`Prompt ready for "${kw}": press Copy on its row`);
     } catch (e: any) {
       setLabPrompts((m) => ({ ...m, [kw]: { prompt: '', info: `Failed: ${e.message}` } }));
@@ -367,6 +405,45 @@ export default function SeoLabTab() {
     } finally {
       setLabBusy((s) => ({ ...s, [kw]: false }));
     }
+  }
+
+  // Opening a keyword shows its data at once when a prompt was already built for it (by the daily run, or earlier):
+  // poll=1 only reads the saved job and never starts one, so opening a row costs no search and no data (user
+  // feedback, 30 Dec 2026: the data showed only after pressing Build prompt).
+  async function loadSavedPrompt(kw: string) {
+    if (labPrompts[kw] || labBusy[kw] || labPeek[kw]) return;
+    setLabPeek((m) => ({ ...m, [kw]: 'loading' }));
+    try {
+      const n = kwNotes[kw];
+      const res = await labFetch(`/api/seolab/prompt?keyword=${encodeURIComponent(kw)}${n ? `&notes=${encodeURIComponent(n)}` : ''}&poll=1`);
+      if (res.ok && res.body?.prompt) { applyPrompt(kw, res.body); setLabPeek((m) => { const x = { ...m }; delete x[kw]; return x; }); return; }
+      if (res.status === 202 && res.body?.collecting) {
+        setLabPrompts((m) => ({ ...m, [kw]: { prompt: '', info: String(res.body.message || 'Collecting the data for this prompt…'), collecting: true } }));
+        setLabPeek((m) => { const x = { ...m }; delete x[kw]; return x; });
+        return;
+      }
+      // No prompt yet: the boxes from what is already saved (Google results, SE Ranking answers, kept terms).
+      const pv = await labFetch(`/api/seolab/preview?keyword=${encodeURIComponent(kw)}${n ? `&notes=${encodeURIComponent(n)}` : ''}`);
+      if (pv.ok && pv.body?.sections) setLabPreview((m) => ({ ...m, [kw]: pv.body }));
+    } catch {}
+    setLabPeek((m) => ({ ...m, [kw]: 'none' }));
+  }
+
+  function applyPrompt(kw: string, json: any) {
+      const s = json.summary || {};
+      const info = [
+        s.finalChars ? `final prompt ${s.finalChars.toLocaleString()} chars (brief ${(s.promptChars || json.prompt.length).toLocaleString()})` : `${(s.promptChars || json.prompt.length).toLocaleString()} chars`,
+        `${s.secondaryKeywords ?? 0} secondary keywords`,
+        `${s.questions ?? 0} questions`,
+        `${s.surferTerms ?? 0} coverage terms in the prompt${s.surferShortlist > (s.surferTerms ?? 0) ? ` (best of ${s.surferShortlist} shortlisted${s.termPages ? ` from ${s.termPages} pages` : ''})` : s.termPages ? ` (from ${s.termPages} pages)` : ''}`,
+        s.lengthTarget ? `length ${s.lengthTarget.min}-${s.lengthTarget.max} (median ${s.lengthTarget.median})` : 'no length target',
+        `${s.factsReused ?? 0} verified facts reused`,
+        `CTA: ${s.cta?.service || '—'}`,
+        ...(json.builtAt ? [`built ${new Date(json.builtAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST`] : []),
+      ].join(' · ')
+        + (json.serpIndiaSavedAt ? ` · Google India SERP from the rank check saved ${new Date(json.serpIndiaSavedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} (live search not run)` : '')
+        + (json.notes?.length ? ` · Unavailable: ${json.notes.join('; ')}` : '');
+      setLabPrompts((m) => ({ ...m, [kw]: { prompt: json.prompt, finalPrompt: json.finalPrompt, info, sections: json.sections, keywordPlan: json.keywordPlan } }));
   }
 
   // One click does everything: load the approved strategy's priority keywords (no credits),
@@ -497,10 +574,14 @@ export default function SeoLabTab() {
     if (!stop.current) {
       setRunning('terms');
       let tDone = 0;
+      // A keyword whose Google page is saved (this run's rank step included) reads its terms from that saved page,
+      // with no search and no proxy data, so it is never left out: the server's list was read before this run saved
+      // the page (29 Dec 2026: terms for 6 of 10, the other 4 only after a second press).
+      const pageSaved = (kw: string) => !!rankMap[kw] && !rankMap[kw].error;
       for (const kw of list) {
         if (stop.current) break;
         if (termsMap[kw] && !termsMap[kw].error) { tDone++; continue; }
-        if (termsList && !termsList.includes(kw)) { tDone++; continue; } // blog not due soon: terms saved for later
+        if (termsList && !termsList.includes(kw) && !pageSaved(kw)) { tDone++; continue; } // blog not due soon: terms saved for later
         setCurrentKw(kw);
         setProgress(`Step 3/4 Surfer clone: "${kw}" (${tDone + 1}/${list.length})… reads the top ranking pages, takes a minute per keyword.`);
         try {
@@ -723,6 +804,8 @@ export default function SeoLabTab() {
                     <TableHead>Keyword</TableHead>
                     <TableHead>Rank (Google IN)</TableHead>
                     <TableHead>Terms</TableHead>
+                    <TableHead>Strategy</TableHead>
+                    <TableHead>Site check</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -731,12 +814,18 @@ export default function SeoLabTab() {
                     const t = terms[kw];
                     return (
                       <TableRow key={kw}>
-                        <TableCell className="whitespace-normal font-medium">{kw}</TableCell>
+                        <TableCell className="whitespace-normal font-medium">{kw}<VolumeLine m={planMetric[kw]} /></TableCell>
                         <TableCell className="whitespace-normal">
                           {!r ? '—' : r.error ? <span className="text-xs text-red-700 dark:text-red-400">{r.error}</span> : r.position ? `#${r.position}` : `not in top ${r.checked || 30}`}
                         </TableCell>
                         <TableCell className="whitespace-normal">
-                          {!t ? '—' : t.error ? <span className="text-xs text-red-700 dark:text-red-400">{t.error}</span> : `${t.terms?.length ?? 0} terms from ${t.pages?.length ?? 0} pages`}
+                          {!t ? '—' : t.error ? <span className="text-xs text-red-700 dark:text-red-400">{t.error}</span> : `${t.terms?.length ?? 0} candidate terms from ${t.pages?.length ?? 0} pages`}
+                        </TableCell>
+                        <TableCell className="whitespace-normal">
+                          <PlanMarkTag mark={planMark[kw]} withUrl />
+                        </TableCell>
+                        <TableCell className="whitespace-normal">
+                          <SiteVerdictTag check={siteCheck} keyword={kw} withUrl />
                         </TableCell>
                       </TableRow>
                     );
@@ -756,6 +845,10 @@ export default function SeoLabTab() {
                 <span className="text-xs text-muted-foreground">
                   {promptsBuilt} of {prompts.length} prompts ready{query ? ` · ${visiblePrompts.length} shown` : ''}
                 </span>
+                <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{siteCheckLine(siteCheck)}</span>
+                {isAdmin && siteCheck && siteCheck.status !== 'running' && siteCheck.status !== 'none' && (
+                  <Button size="sm" variant="ghost" onClick={() => void recheckSite()}>Recheck site</Button>
+                )}
               </div>
 
               {visiblePrompts.map((p) => {
@@ -766,11 +859,12 @@ export default function SeoLabTab() {
                 const lp = labPrompts[p.keyword];
                 const text = promptText(p.keyword);
                 const busy = !!labBusy[p.keyword];
-                // AI priority, as production: the keyword plan gives the writer the first 12 coverage terms
-                // (lib/keywordPlanner.ts) and the brief lists the first 30 (lib/researchBrief.ts), in the tool's own order.
-                const all = (t?.terms || []).slice(0, 30);
+                // The same list the prompt carries (lib/seolab/brief.ts narrowCloneTerms, then the first PROMPT_TERMS):
+                // before, this view showed the raw pool's first 30, which were not the terms the writer got. The keyword
+                // plan gives the writer the first 12 as its priority (lib/keywordPlanner.ts).
+                const all = t?.terms?.length ? (narrowCloneTerms(t, { keyword: p.keyword })?.terms || []).slice(0, PROMPT_TERMS) : [];
                 return (
-                  <details key={p.keyword} className="group rounded-lg border">
+                  <details key={p.keyword} className="group rounded-lg border" onToggle={(e) => { if ((e.currentTarget as HTMLDetailsElement).open) void loadSavedPrompt(p.keyword); }}>
                     <summary className="flex cursor-pointer items-start gap-2 p-3 text-sm [&::-webkit-details-marker]:hidden">
                       <span aria-hidden className="mt-0.5 text-muted-foreground transition-transform group-open:rotate-90">▸</span>
                       <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
@@ -790,7 +884,11 @@ export default function SeoLabTab() {
                             {!r || r.error ? 'rank —' : r.position ? `rank #${r.position}` : `not in top ${r.checked || 30}`}
                           </span>
                         )}
+                        <PlanMarkTag mark={planMark[p.keyword]} withUrl />
+                        <span className="sm:hidden"><VolumeLine m={planMetric[p.keyword]} inline /></span>
+                        {!sameAsPlan(planMark[p.keyword], siteCheck?.verdicts?.[p.keyword]) && <SiteVerdictTag check={siteCheck} keyword={p.keyword} label="Site check: " />}
                       </span>
+                      <VolumeBox m={planMetric[p.keyword]} />
                       {!st.complete && retrying[p.keyword] !== 'busy' && (
                         <Button
                           size="sm"
@@ -812,11 +910,32 @@ export default function SeoLabTab() {
                           else void fetchLabPrompt(p.keyword);
                         }}
                       >
-                        {busy ? 'Building…' : text ? 'Copy' : 'Build prompt'}
+                        {busy ? 'Building…' : text ? 'Copy' : 'Create prompt'}
                       </Button>
                     </summary>
 
                     <div className="space-y-4 border-t p-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          size="sm"
+                          className="bg-blue-600 text-white hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500"
+                          disabled={busy}
+                          onClick={() => {
+                            if (text) { navigator.clipboard.writeText(text); toast(`Copied "${p.keyword}"`); }
+                            else void fetchLabPrompt(p.keyword);
+                          }}
+                        >
+                          {busy ? 'Building…' : text ? 'Copy prompt' : 'Create prompt'}
+                        </Button>
+                        {text && !busy && (
+                          <Button size="sm" variant="ghost" onClick={() => void fetchLabPrompt(p.keyword, true)}>
+                            Rebuild
+                          </Button>
+                        )}
+                        {!text && !busy && labPeek[p.keyword] === 'loading' && <span className="text-xs text-muted-foreground">Loading the saved data…</span>}
+                      </div>
+                      <PlanMarkDetail mark={planMark[p.keyword]} />
+                      <SiteVerdictDetail check={siteCheck} keyword={p.keyword} />
                       {!st.complete && retrying[p.keyword] && retrying[p.keyword] !== 'busy' && (
                         <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">Last retry: {retrying[p.keyword]}</p>
                       )}
@@ -838,11 +957,24 @@ export default function SeoLabTab() {
                           )}
                         </>
                       ) : busy ? (
-                        <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{lp?.collecting && lp.info ? lp.info : 'Building the prompt. It takes a few minutes; you can open other keywords meanwhile.'}</p>
+                        <>
+                          <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{lp?.collecting && lp.info ? lp.info : 'Building the prompt. It takes a few minutes; you can open other keywords meanwhile.'}</p>
+                          {labPreview[p.keyword] && <LabPillars s={labPreview[p.keyword].sections} preview />}
+                        </>
                       ) : lp?.info ? (
                         <p className="text-sm text-red-700 [overflow-wrap:anywhere] dark:text-red-400">{lp.info}</p>
+                      ) : labPeek[p.keyword] === 'loading' ? null : labPreview[p.keyword] ? (
+                        <>
+                          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                            From data already saved
+                            {labPreview[p.keyword].serpSavedAt ? ` · Google US results saved ${new Date(labPreview[p.keyword].serpSavedAt as string).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST` : ''}
+                            {labPreview[p.keyword].serpIndiaSavedAt ? ` · Google India results saved ${new Date(labPreview[p.keyword].serpIndiaSavedAt as string).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST` : ''}
+                            {labPreview[p.keyword].missing.length ? ` · Not collected yet: ${labPreview[p.keyword].missing.join(', ')}. Press Create prompt for these and the prompt.` : ''}
+                          </p>
+                          <LabPillars s={labPreview[p.keyword].sections} preview />
+                        </>
                       ) : (
-                        <p className="text-sm text-muted-foreground">No prompt yet. Press Build prompt; it takes a few minutes.</p>
+                        <p className="text-sm text-muted-foreground">No data collected for this keyword yet. Press Create prompt: it collects the Google results and coverage terms, then shows the SEO, AEO, GEO and SXO data here with the prompt (a few minutes).</p>
                       )}
 
                       <div className="flex flex-wrap gap-2">
@@ -854,11 +986,6 @@ export default function SeoLabTab() {
                         {isAdmin && (
                           <Button size="sm" variant={v === 'serp' ? 'default' : 'secondary'} onClick={() => setView((s) => ({ ...s, [p.keyword]: v === 'serp' ? '' : 'serp' }))}>
                             Keyword &amp; SERP
-                          </Button>
-                        )}
-                        {text && !busy && (
-                          <Button size="sm" variant="ghost" onClick={() => void fetchLabPrompt(p.keyword, true)}>
-                            Rebuild
                           </Button>
                         )}
                       </div>
@@ -904,7 +1031,12 @@ export default function SeoLabTab() {
 
 // ---------- Admin only: the raw Google results for one keyword ----------
 
-function SerpView({ keyword, r, t, s }: { keyword: string; r?: RankRow; t?: TermsRow; s?: SerpDetail | null }) {
+function SerpView({ keyword, r, t, s: raw }: { keyword: string; r?: RankRow; t?: TermsRow; s?: SerpDetail | null }) {
+  // A saved page can be partial (an older save, a rank-only row, the browser's cached copy): missing lists are empty,
+  // and without the organic list there is no page to show, so one bad row cannot stop the whole tab.
+  const s: SerpDetail | null = raw && Array.isArray(raw.organic)
+    ? { ...raw, peopleAlsoAsk: raw.peopleAlsoAsk || [], relatedSearches: raw.relatedSearches || [], aiOverview: raw.aiOverview ? { text: raw.aiOverview.text || '', sources: raw.aiOverview.sources || [] } : null }
+    : null;
   return (
     <div className="space-y-2 rounded-lg border p-3 text-xs">
       <p>
@@ -923,7 +1055,7 @@ function SerpView({ keyword, r, t, s }: { keyword: string; r?: RankRow; t?: Term
                 <li key={o.position}>
                   <span className="font-medium">{o.title || o.domain}</span>
                   <span className="text-muted-foreground"> — {o.domain}</span>
-                  <div className="break-all text-muted-foreground">{o.url}</div>
+                  <div className="break-all text-muted-foreground">{/^https?:\/\/(www\.)?google\.[a-z.]+\/(goto|url)\?/i.test(o.url) ? `${o.displayUrl || o.domain} (Google gave only a redirect link; this is the address it shows)` : o.url}</div>
                   {o.snippet && <div>{o.snippet}</div>}
                 </li>
               ))}
@@ -965,22 +1097,22 @@ function SerpView({ keyword, r, t, s }: { keyword: string; r?: RankRow; t?: Term
             )}
           </details>
           <details className="rounded border bg-background p-2">
-            <summary className="cursor-pointer font-medium">Related searches ({s.relatedSearches.length})</summary>
+            <summary className="cursor-pointer font-medium">Related searches on Google India, from the rank check ({s.relatedSearches.length})</summary>
             {s.relatedSearches.length ? (
               <ul className="mt-1 list-disc pl-5 space-y-0.5">
                 {s.relatedSearches.map((q) => <li key={q}>{q}</li>)}
               </ul>
             ) : (
-              <p className="mt-1 text-muted-foreground">None returned.</p>
+              <p className="mt-1 text-muted-foreground">None on Google India&apos;s first page. The prompt&apos;s related searches also include Google US.</p>
             )}
           </details>
         </>
       )}
       {t?.pages?.length ? (
         <details className="rounded border bg-background p-2">
-          <summary className="cursor-pointer font-medium">Pages the coverage terms came from ({Math.min(t.pages.length, 5)})</summary>
+          <summary className="cursor-pointer font-medium">Pages the coverage terms came from ({t.pages.length})</summary>
           <ol className="mt-1 list-decimal pl-5 space-y-0.5">
-            {t.pages.slice(0, 5).map((u) => (
+            {t.pages.map((u) => (
               <li key={u} className="break-all">{u}</li>
             ))}
           </ol>
@@ -1127,7 +1259,7 @@ const byNum = <T,>(f: (x: T) => number | null | undefined, asc = false) => (a: T
 
 const shortUrl = (u: string) => String(u || '').replace(/^https?:\/\/(www\.)?usaindiacfo\.com/, '') || '/';
 
-function LabPillars({ s }: { s: LabSections }) {
+function LabPillars({ s, preview = false }: { s: LabSections; preview?: boolean }) {
   const { seo, aeo, geo, sxo } = s;
   const rankText = (r: number | null, where: string) => (r === null ? null : r ? `#${r} in ${where}` : `not in ${where} top results`);
   const ranks = [rankText(seo.ourRank.us, 'US'), rankText(seo.ourRank.india, 'India')].filter(Boolean).join(' · ');
@@ -1183,7 +1315,7 @@ function LabPillars({ s }: { s: LabSections }) {
           </BoxPart>
         )}
         {seo.related.length > 0 && (
-          <BoxPart label="Related searches (long-tail)" help='Google "Related searches". Natural long-tail wording: use the ones that fit in headings and body text.'>
+          <BoxPart label="Related searches (long-tail, Google US and India)" help='Google "Related searches". Natural long-tail wording: use the ones that fit in headings and body text.'>
             <Chips items={seo.related.map((k) => ({ key: k, text: k }))} />
           </BoxPart>
         )}
@@ -1254,7 +1386,7 @@ function LabPillars({ s }: { s: LabSections }) {
 
       <PillarBox title="SXO" sub="Search experience: whether visits from search engage, convert and find the page easy to use" empty={false}>
         <BoxPart label="Length target" help="Cut anything that does not help the reader.">
-          <p className="text-sm">{sxo.length ? `${sxo.length.min}-${sxo.length.max} words (the pages ranking now use about ${sxo.length.median})` : <span className="text-muted-foreground">No length target this run.</span>}</p>
+          <p className="text-sm">{sxo.length ? `${sxo.length.min}-${sxo.length.max} words (the pages ranking now use about ${sxo.length.median})` : <span className="text-muted-foreground">{preview ? 'Comes with Create prompt (the ranking pages are read then).' : 'No length target this run.'}</span>}</p>
         </BoxPart>
         <BoxPart label="Call to action" help={sxo.cta.text || undefined}>
           <strong className="text-sm">{sxo.cta.service}</strong>
@@ -1276,5 +1408,134 @@ function LabPillars({ s }: { s: LabSections }) {
         )}
       </PillarBox>
     </div>
+  );
+}
+
+// Site check (lib/seolab/siteMatch.ts): what usaindiacfo.com already has for a keyword.
+const SITE_LABEL: Record<string, { text: string; tone: Tone }> = {
+  refresh: { text: 'Refresh', tone: 'yellow' },
+  angle: { text: 'New angle', tone: 'neutral' },
+  new: { text: 'New', tone: 'green' },
+};
+
+function siteCheckLine(check: any): string {
+  if (!check || check.status === 'none') return '';
+  if (check.status === 'running') return 'Checking usaindiacfo.com for each keyword (Claude Opus 5.5, a few minutes)…';
+  if (check.status === 'failed') return `Site check failed: ${check.error || 'unknown error'}`;
+  const v = Object.values(check.verdicts || {}) as any[];
+  const n = (d: string) => v.filter((x) => x.decision === d).length;
+  const when = check.finishedAt ? new Date(check.finishedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+  return `On usaindiacfo.com: ${n('refresh')} refresh, ${n('angle')} new angle, ${n('new')} new${check.inventory ? ` (checked against ${check.inventory.posts} posts and ${check.inventory.pages} pages${when ? `, ${when}` : ''})` : ''}`;
+}
+
+function SiteVerdictTag({ check, keyword, withUrl = false, label = '' }: { check: any; keyword: string; withUrl?: boolean; label?: string }) {
+  if (!check || check.status === 'none') return null;
+  if (check.status === 'running') return <StatusTag tone="neutral" pulse>Checking site</StatusTag>;
+  const v = check.verdicts?.[keyword];
+  if (!v) return withUrl ? <span className="text-xs text-muted-foreground">—</span> : null;
+  const l = SITE_LABEL[v.decision] || SITE_LABEL.angle;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5" title={v.reason}>
+      <StatusTag tone={l.tone}>{label}{l.text}</StatusTag>
+      {v.confidence === 'low' && <span className="text-xs text-muted-foreground">check</span>}
+      {withUrl && v.url && <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{v.url}</span>}
+    </span>
+  );
+}
+
+function SiteVerdictDetail({ check, keyword }: { check: any; keyword: string }) {
+  const v = check?.status === 'done' ? check.verdicts?.[keyword] : null;
+  if (!v) return null;
+  const l = SITE_LABEL[v.decision] || SITE_LABEL.angle;
+  return (
+    <div className="space-y-1 rounded-md bg-muted/40 p-2 text-xs">
+      <p className="flex flex-wrap items-center gap-1.5">
+        <span className="font-medium">Site check (Opus):</span>
+        <StatusTag tone={l.tone}>{l.text}</StatusTag>
+        {v.url && (
+          <a href={`https://usaindiacfo.com${v.url}`} target="_blank" rel="noreferrer" className="underline [overflow-wrap:anywhere]">{v.url}</a>
+        )}
+        {v.recentlyUpdated && <span className="text-muted-foreground">updated in the last 60 days</span>}
+        <span className="text-muted-foreground">confidence {v.confidence}</span>
+      </p>
+      {v.angle && <p className="[overflow-wrap:anywhere]"><span className="font-medium">Angle:</span> {v.angle}</p>}
+      {v.reason && <p className="text-muted-foreground [overflow-wrap:anywhere]">{v.reason}</p>}
+      {v.related?.length > 0 && (
+        <ul className="list-disc space-y-0.5 pl-4 text-muted-foreground">
+          {v.related.map((x: any) => (
+            <li key={x.url} className="[overflow-wrap:anywhere]">
+              <a href={`https://usaindiacfo.com${x.url}`} target="_blank" rel="noreferrer" className="underline">{x.url}</a>{x.why ? `: ${x.why}` : ''}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// The strategy's own plan for a keyword (lib/seolab/strategySource.ts planMarks): a new post, or a refresh of a page.
+const slash = (u: string) => (u.endsWith('/') ? u : `${u}/`);
+// The site check is shown next to a keyword only when it disagrees with the strategy.
+function sameAsPlan(mark: { decision: string; url: string } | undefined, v: any): boolean {
+  if (!v) return true;
+  if (!mark) return false;
+  if (mark.decision !== v.decision) return false;
+  return mark.decision !== 'refresh' || slash(mark.url) === slash(String(v.url || ''));
+}
+
+// SE Ranking's monthly search volume (US, India) and difficulty, as the strategy saved them (planMetrics).
+type PlanMetric = { us: number | null; india: number | null; kd: number | null };
+function VolumeLine({ m, inline = false }: { m?: PlanMetric; inline?: boolean }) {
+  if (!m) return null;
+  const n = (v: number | null) => (v === null ? '—' : v.toLocaleString('en-US'));
+  const text = `Volume: US ${n(m.us)} · India ${n(m.india)}${m.kd !== null ? ` · KD ${m.kd}` : ''}`;
+  return inline
+    ? <span className="text-xs text-muted-foreground" title="Monthly searches from SE Ranking, saved in the strategy">{text}</span>
+    : <span className="block text-xs font-normal text-muted-foreground" title="Monthly searches from SE Ranking, saved in the strategy">{text}</span>;
+}
+
+// The same numbers as a box on the right of a prompt row, next to its buttons (user, 30 Dec 2026); on a narrow
+// screen the row shows the inline line instead.
+function VolumeBox({ m }: { m?: PlanMetric }) {
+  if (!m) return null;
+  const n = (v: number | null) => (v === null ? '—' : v.toLocaleString('en-US'));
+  const cell = (label: string, v: string) => (
+    <span className="flex items-baseline gap-1">
+      <span className="text-[10px] uppercase tracking-wide text-muted-foreground">{label}</span>
+      <span className="font-medium tabular-nums">{v}</span>
+    </span>
+  );
+  const bar = <span aria-hidden className="h-3.5 w-px bg-border" />;
+  return (
+    <span className="hidden h-8 shrink-0 items-center gap-2.5 rounded-md border bg-muted/40 px-2.5 text-xs sm:inline-flex" title="Monthly searches from SE Ranking, saved in the strategy">
+      {cell('US', n(m.us))}
+      {bar}
+      {cell('India', n(m.india))}
+      {m.kd !== null && <>{bar}{cell('KD', String(m.kd))}</>}
+    </span>
+  );
+}
+
+function PlanMarkTag({ mark, withUrl = false }: { mark?: { decision: string; url: string }; withUrl?: boolean }) {
+  if (!mark) return withUrl ? <span className="text-xs text-muted-foreground">not in the strategy</span> : null;
+  const l = SITE_LABEL[mark.decision] || SITE_LABEL.new;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      <StatusTag tone={l.tone}>{l.text}</StatusTag>
+      {withUrl && mark.url && <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{mark.url}</span>}
+    </span>
+  );
+}
+
+function PlanMarkDetail({ mark }: { mark?: { decision: string; url: string } }) {
+  if (!mark) return null;
+  return (
+    <p className="flex flex-wrap items-center gap-1.5 rounded-md bg-muted/40 p-2 text-xs">
+      <span className="font-medium">Strategy plan:</span>
+      <PlanMarkTag mark={mark} />
+      {mark.url
+        ? <a href={`https://usaindiacfo.com${mark.url}`} target="_blank" rel="noreferrer" className="underline [overflow-wrap:anywhere]">{mark.url}</a>
+        : <span className="text-muted-foreground">a new post</span>}
+    </p>
   );
 }

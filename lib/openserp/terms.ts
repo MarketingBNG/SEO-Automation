@@ -4,6 +4,7 @@
 import { searchFirst, hostOf, googleAllowed, type SerpResult, type Engine } from './client';
 import { cacheGet, cachePut } from './guard';
 import { resolveByBreadcrumb } from './breadcrumb';
+import { offSensePage } from '../seolab/promptHygiene';
 
 const STOP = new Set(('a an and are as at be but by for from has have he her his i if in into is it its of on or our she so than that the their them then there these they this to was we were what when which who will with you your not can do does how more most also about up out all any been being just like may one only other over some such their very would should could ' +
   // Contractions are stop words too: "you're" and "you'll" took places in the EIN list (29 Dec 2026).
@@ -314,7 +315,8 @@ const termsCacheHours = () => Math.max(1, Number(process.env.LAB_TERMS_CACHE_DAY
 // v4 (29 Dec 2026): up to 10 pages, legal and promo lines removed, Google /goto results found by breadcrumb; older
 // terms (built from 1-5 uncleaned pages) are not reused.
 // v9 (29 Dec 2026): numbers after Form/Section, single letters ("c corporation"), U.S., and spellings merged; v8 pools are rebuilt.
-const termsCacheKey = (keyword: string, region: string, n: number) => ({ terms: keyword.toLowerCase().trim(), region, n, v: 9 });
+// v10 (30 Dec 2026): pages about an acronym's other sense are left out (offSensePage); v9 pools are rebuilt.
+const termsCacheKey = (keyword: string, region: string, n: number) => ({ terms: keyword.toLowerCase().trim(), region, n, v: 10 });
 // True when the keyword's terms are still kept (fetched within the last 30 days): asking costs nothing.
 // Terms built from another engine's results (Google refused that day) are kept 1 day, not 30: the next day's
 // Google page 1 (what the rank check reads) replaces them.
@@ -327,6 +329,10 @@ async function keptTerms<T extends { basedOn?: string }>(key: unknown): Promise<
 }
 export async function hasKeptTerms(keyword: string, region = 'IN'): Promise<boolean> {
   return (await keptTerms(termsCacheKey(keyword, region, termsPages()))) !== null;
+}
+// The kept terms themselves (the same answer getTermsForKeyword gives), or null: no search and no page read.
+export async function keptTermsForKeyword(keyword: string, region = 'IN') {
+  return keptTerms<any>(termsCacheKey(keyword, region, termsPages()));
 }
 
 export async function getTermsForKeyword(keyword: string, o: { pages?: number; region?: string } = {}) {
@@ -381,6 +387,8 @@ export async function getTermsForKeyword(keyword: string, o: { pages?: number; r
         const k = normalizeUrl(page.url);
         if (got.has(k) || (perSite.get(hostOf(page.url) || x.domain) || 0) >= PER_SITE) return;
         const y = { ...x, url: page.url, domain: hostOf(page.url) || x.domain, extracted: { content: page.text } };
+        // A page about the acronym's other sense (a loan's APR for "apr filing") is never used, not even as a fallback.
+        if (offSensePage(keyword, x.title || '', page.url, page.text)) return;
         if (aboutKeyword(keyword, x.title || '', page.text)) keep(k, y, engine);
         else rejected.push(y);
       });

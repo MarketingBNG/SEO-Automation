@@ -7,7 +7,7 @@
 //     day's Webshare data share is used up (lib/openserp/client.ts). Nothing here changes that rule.
 // A search that cannot run throws, and the copied strategy code turns it into "DATA MISSING", as production does.
 // Nothing is written anywhere.
-import { liveSearch as cloneSearch } from '@/lib/openserp/adapters';
+import { liveSearch as cloneSearch, isGoogleHost, cleanAiOverview } from '@/lib/openserp/adapters';
 import { isEngineLink } from '@/lib/openserp/terms';
 import { getSerpSnapshot } from './serpStore';
 
@@ -40,8 +40,9 @@ export async function savedSerp(keyword: string, region = 'IN', maxAge = maxAgeM
         }),
         people_also_ask: (d.peopleAlsoAsk || []).map((q) => ({ question: q.question, answer: q.answer || '' })),
         related_search: (d.relatedSearches || []).map((t) => ({ title: t })),
-        ai_overview: d.aiOverview?.text
-          ? { contents: [{ snippet: d.aiOverview.text }], references: (d.aiOverview.sources || []).map((x) => ({ link: x.url, title: x.title })) }
+        // Cleaned as a live search is: no page chrome in the text, no Google footer links as sources.
+        ai_overview: d.aiOverview?.text && cleanAiOverview(d.aiOverview.text).text
+          ? { contents: [{ snippet: cleanAiOverview(d.aiOverview.text).text }], references: (d.aiOverview.sources || []).filter((x) => x.url && !isGoogleHost(x.url)).map((x) => ({ link: x.url, title: x.title })) }
           : undefined,
       },
     },
