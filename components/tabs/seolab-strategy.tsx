@@ -161,6 +161,30 @@ export function LabStrategyCard() {
   const cal = latest?.plan?.blogPlan?.calendar || [];
   const kws = latest?.plan?.keywords || [];
 
+  // The lab on production's strategy (the usual case): one line, the rest under How it works (user, 30 Dec 2026).
+  if (mode?.mode === 'production') {
+    return (
+      <Card>
+        <CardHeader className="space-y-1 py-4">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <CardTitle className="text-base">Monthly strategy</CardTitle>
+            <span className="text-sm text-muted-foreground">{mode.period ? `Production strategy, ${mode.period}` : 'No production strategy yet: generate one on the Strategy page'}</span>
+            {mode.period && (mode.pending ? <StatusTag tone="yellow">Pending review</StatusTag> : <StatusTag tone="green">Approved</StatusTag>)}
+          </div>
+          <details className="text-xs text-muted-foreground">
+            <summary className="cursor-pointer">How it works</summary>
+            <p className="mt-1">
+              The lab uses this month&apos;s production strategy for its keywords and prompts, the same plan the team works from.
+              {mode.pending ? ' Its keywords show while it waits for review; the tag changes by itself once it is approved.' : ''}
+              {' '}The lab builds no strategy of its own and spends no Claude API credits on one. Google results and coverage
+              terms come from the lab&apos;s own clones of SERPHouse and Surfer.
+            </p>
+          </details>
+        </CardHeader>
+      </Card>
+    );
+  }
+
   return (
     <Card>
       <CardHeader className="space-y-1">

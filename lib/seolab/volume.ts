@@ -2,16 +2,16 @@
 // Production's strategy asks /keywords/similar for the seed keyword, which that list does not include, so its volumes
 // come back empty (lib/strategy/inputs.ts, reported, not changed here). The lab asks POST /keywords/export instead:
 // about 100 credits per request whatever the number of keywords, one request for US and one for India.
-// - Each keyword's answer is kept 30 days, a "no data" answer too, so a keyword is paid for once a month at most.
+// - Each keyword's answer is kept until the admin asks for the latest with its refresh button, a "no data" answer
+//   too, so a keyword is paid for once unless someone asks again.
 // - Only the daily run fetches (lib/seolab/daily.ts), all of the day's new keywords in one go; the page only reads.
 // - A monthly cap (settings key lab_volume_monthly_cap, default 1000 credits, IST month) stops fetching when reached.
 import type { PlanMetric } from './strategySource';
 
-export type SavedVolume = { us: number | null; india: number | null; kd: number | null; at: number };
+export type SavedVolume = { us: number | null; india: number | null; kd: number | null; cpc?: number | null; at: number };
 export type VolumeMap = Record<string, SavedVolume>;
 
 export const VOLUME_KEY = 'lab-volume';
-export const VOLUME_DAYS = 30;
 export const CREDITS_PER_REQUEST = 100;
 export const DEFAULT_MONTHLY_CAP = 1000;
 // Keywords per request. The lab's lists are 10 to 40 keywords; larger lists are split (each part is its own request).
@@ -22,10 +22,10 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 export const istMonth = (now = Date.now()) => new Date(now + 5.5 * 3600000).toISOString().slice(0, 7);
 const spendKey = (now: number) => `lab-volume-spend:${istMonth(now)}`;
 
-// Keywords with no answer kept, or one older than 30 days.
-export function volumesDue(map: VolumeMap, keywords: string[], now = Date.now()): string[] {
-  const maxAge = VOLUME_DAYS * 24 * 3600000;
-  return [...new Set(keywords.map(clean).filter(Boolean))].filter((k) => !map[k] || now - map[k].at > maxAge);
+// Keywords with no answer kept. A kept answer stays until someone asks for the latest with the keyword's refresh
+// button (user, 30 Dec 2026: no automatic refresh once the data is in).
+export function volumesDue(map: VolumeMap, keywords: string[]): string[] {
+  return [...new Set(keywords.map(clean).filter(Boolean))].filter((k) => !map[k]);
 }
 
 // One SE Ranking export answer (a list of { keyword, volume, difficulty, is_data_found }) per market, into the map.
@@ -38,30 +38,31 @@ export function applyExport(map: VolumeMap, keywords: string[], us: any[], india
   for (const k of keywords.map(clean)) {
     const a = u.get(k);
     const b = i.get(k);
-    out[k] = { us: val(a, 'volume'), india: val(b, 'volume'), kd: val(a, 'difficulty') ?? val(b, 'difficulty'), at: now };
+    out[k] = { us: val(a, 'volume'), india: val(b, 'volume'), kd: val(a, 'difficulty') ?? val(b, 'difficulty'), cpc: val(a, 'cpc'), at: now };
   }
   return out;
 }
 
-// Kept answers (within 30 days) that carry a number, in the planMetrics shape.
-export function keptMetrics(map: VolumeMap, keywords: string[], now = Date.now()): Record<string, PlanMetric> {
-  const maxAge = VOLUME_DAYS * 24 * 3600000;
+// Kept answers that carry a number, in the planMetrics shape.
+export function keptMetrics(map: VolumeMap, keywords: string[]): Record<string, PlanMetric> {
   const out: Record<string, PlanMetric> = {};
   for (const k of keywords.map(clean)) {
     const v = map[k];
-    if (v && now - v.at <= maxAge && (v.us !== null || v.india !== null || v.kd !== null)) out[k] = { us: v.us, india: v.india, kd: v.kd };
+    const cpc = v?.cpc ?? null;
+    if (v && (v.us !== null || v.india !== null || v.kd !== null || cpc !== null)) out[k] = { us: v.us, india: v.india, kd: v.kd, cpc };
   }
   return out;
 }
 
-// The strategy's numbers first; a number it lacks comes from the lab's own fetch.
+// The lab's own SE Ranking answer first (it is the newer one, and a refresh must show), the strategy's number where
+// the lab has none.
 export function mergeMetrics(plan: Record<string, PlanMetric>, lab: Record<string, PlanMetric>): Record<string, PlanMetric> {
   const out: Record<string, PlanMetric> = {};
   for (const k of new Set([...Object.keys(plan), ...Object.keys(lab)])) {
-    const a = plan[k];
-    const b = lab[k];
-    const m = { us: a?.us ?? b?.us ?? null, india: a?.india ?? b?.india ?? null, kd: a?.kd ?? b?.kd ?? null };
-    if (m.us !== null || m.india !== null || m.kd !== null) out[k] = m;
+    const a = lab[k];
+    const b = plan[k];
+    const m = { us: a?.us ?? b?.us ?? null, india: a?.india ?? b?.india ?? null, kd: a?.kd ?? b?.kd ?? null, cpc: a?.cpc ?? b?.cpc ?? null };
+    if (m.us !== null || m.india !== null || m.kd !== null || m.cpc !== null) out[k] = m;
   }
   return out;
 }
@@ -105,11 +106,12 @@ async function realDeps(): Promise<Deps> {
 
 export type VolumeRun = { due: number; fetched: number; credits: number; spentThisMonth: number; cap: number; stopped?: string };
 
-// Fetches the keywords with no answer kept (or one older than 30 days), within the monthly cap. Each request's credits
+// Fetches the keywords with no answer kept (all given ones with refresh), within the monthly cap. Each request's credits
 // are counted before it is sent, so a request that fails still counts and the cap is never passed.
-export async function fetchMissingVolumes(keywords: string[], { now = Date.now(), deps }: { now?: number; deps?: Deps } = {}): Promise<VolumeRun> {
+// refresh: fetch these keywords even when an answer is kept (the keyword's refresh button).
+export async function fetchMissingVolumes(keywords: string[], { now = Date.now(), deps, refresh = false }: { now?: number; deps?: Deps; refresh?: boolean } = {}): Promise<VolumeRun> {
   const d = deps || (await realDeps());
-  const due = volumesDue(await d.readMap(), keywords, now);
+  const due = refresh ? [...new Set(keywords.map(clean).filter(Boolean))] : volumesDue(await d.readMap(), keywords);
   const cap = await d.cap();
   let spent = await d.readSpent(spendKey(now));
   const run: VolumeRun = { due: due.length, fetched: 0, credits: 0, spentThisMonth: spent, cap };
@@ -131,8 +133,48 @@ export async function fetchMissingVolumes(keywords: string[], { now = Date.now()
   return run;
 }
 
+// Any time, not only in the daily run (user, 30 Dec 2026: "SE Ranking data can be asked for at any time"): the Prompts
+// list asks for the keywords with no answer kept as soon as it is read, and waits for them at most `waitMs` (the fetch
+// goes on in the background past that, and the next read shows it). One fetch at a time in this server. After a failed
+// fetch the next try waits RETRY_AFTER_FAIL_MS: credits are counted before each request, so retrying on every page
+// load could use up the monthly cap with nothing saved. Returns null when nothing was due or a retry is waiting.
+export const RETRY_AFTER_FAIL_MS = 60 * 60 * 1000;
+const FAIL_KEY = 'lab-volume-failed-at';
+type Kv = { get: (key: string) => Promise<unknown>; set: (key: string, value: unknown) => Promise<void> };
+export async function fetchVolumesNow(
+  keywords: string[],
+  { waitMs = 15000, now = Date.now(), deps, kv }: { waitMs?: number; now?: number; deps?: Deps; kv?: Kv } = {},
+): Promise<VolumeRun | null> {
+  const g = globalThis as { __labVolumeFetch?: Promise<VolumeRun | null> | null };
+  const wait = (p: Promise<VolumeRun | null>) =>
+    Promise.race([p, new Promise<null>((r) => setTimeout(() => r(null), waitMs).unref?.())]);
+  if (g.__labVolumeFetch) return wait(g.__labVolumeFetch);
+  const d = deps || (await realDeps());
+  if (!volumesDue(await d.readMap(), keywords).length) return null;
+  const store: Kv = kv || (await import('./store').then((m) => ({ get: async (k: string) => (await m.kvGet(k))?.value, set: m.kvSet })));
+  const failedAt = Number(await store.get(FAIL_KEY)) || 0;
+  if (now - failedAt < RETRY_AFTER_FAIL_MS) return null;
+  const run = fetchMissingVolumes(keywords, { now, deps: d })
+    .catch(async (e) => {
+      await store.set(FAIL_KEY, now).catch(() => {});
+      console.error('[seolab] volume fetch failed:', e?.message || e);
+      return null;
+    })
+    .finally(() => { g.__labVolumeFetch = null; });
+  g.__labVolumeFetch = run;
+  return wait(run);
+}
+
+// The keyword's refresh button: the latest numbers for one keyword, even when an answer is kept. SE Ranking charges
+// per request, not per keyword, so this costs the same 200 credits (US and India) as a full list; the monthly cap holds.
+export async function refreshKeywordVolume(keyword: string, { now = Date.now(), deps }: { now?: number; deps?: Deps } = {}): Promise<{ run: VolumeRun; metric: PlanMetric | null }> {
+  const d = deps || (await realDeps());
+  const run = await fetchMissingVolumes([keyword], { now, deps: d, refresh: true });
+  return { run, metric: keptMetrics(await d.readMap(), [keyword])[clean(keyword)] || null };
+}
+
 // What the page shows: kept answers only, never a request.
-export async function savedVolumes(keywords: string[], now = Date.now()): Promise<Record<string, PlanMetric>> {
+export async function savedVolumes(keywords: string[]): Promise<Record<string, PlanMetric>> {
   const { kvGet } = await import('./store');
-  return keptMetrics((await kvGet<VolumeMap>(VOLUME_KEY))?.value || {}, keywords, now);
+  return keptMetrics((await kvGet<VolumeMap>(VOLUME_KEY))?.value || {}, keywords);
 }

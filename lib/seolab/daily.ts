@@ -60,11 +60,20 @@ export async function runLabDaily(log: DailyLog = console.log): Promise<DailySum
   const termsKeywords: string[] = k.body.termsKeywords || [];
   const promptKeywords: string[] = k.body.promptKeywords || [];
   const kwNotes: Record<string, string> = k.body.notes || {};
+  // 2a. Site check for this list (lib/seolab/siteMatch.ts): starts in the background when there is none yet or a failed
+  // one is due again, so the Prompts list has its Update old blog / New blog verdicts without anyone pressing a button.
+  try {
+    const { startSiteCheck } = await import('./siteMatch');
+    const sc = await startSiteCheck(keywords, kwNotes, String(k.body.period || ''), { by: 'daily run' });
+    log(`site check: ${sc.status}${sc.error ? ` (${sc.error})` : ''}`);
+  } catch (e: any) {
+    log(`site check: could not start: ${e?.message || e}`);
+  }
   out.keywords = keywords.length;
   log(`${keywords.length} keyword(s) in priority order; terms for ${termsKeywords.length}; prompts ahead for ${promptKeywords.length}`);
 
   // 2b. SE Ranking search volume for keywords with none kept (lib/seolab/volume.ts): one request per market for all of
-  // them, about 100 credits each, kept 30 days, within the monthly cap. No request when every keyword is kept.
+  // them, about 100 credits each, kept until refreshed by hand, within the monthly cap. No request when every keyword is kept.
   try {
     const { fetchMissingVolumes } = await import('./volume');
     const v = await fetchMissingVolumes(keywords);

@@ -1,7 +1,8 @@
 // SEO Lab: does each keyword of the month already have a post or page on usaindiacfo.com (refresh), or does
 // it need a new post with a distinct angle, or a new post (lib/seolab/siteMatch.ts, Claude Opus 5.5).
 // GET: the check for the current keyword list, as it stands. POST: starts it in the background; once per
-// keyword list on its own, and again only when the admin presses Recheck site ({ force: true }).
+// keyword list on its own, a failed one again on its own (a few times, half an hour apart: autoRetryDue), and
+// again at any time when the admin presses Recheck site ({ force: true }). The daily run starts it too.
 import { NextRequest, NextResponse } from 'next/server';
 import { getMe } from '@/lib/auth';
 import { getSiteCheck, siteCheckKey, startSiteCheck } from '@/lib/seolab/siteMatch';

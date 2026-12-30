@@ -316,7 +316,9 @@ const termsCacheHours = () => Math.max(1, Number(process.env.LAB_TERMS_CACHE_DAY
 // terms (built from 1-5 uncleaned pages) are not reused.
 // v9 (29 Dec 2026): numbers after Form/Section, single letters ("c corporation"), U.S., and spellings merged; v8 pools are rebuilt.
 // v10 (30 Dec 2026): pages about an acronym's other sense are left out (offSensePage); v9 pools are rebuilt.
-const termsCacheKey = (keyword: string, region: string, n: number) => ({ terms: keyword.toLowerCase().trim(), region, n, v: 10 });
+// v11 (30 Dec 2026): the trained Surfer-clone model's 40 terms (modelTerms, lib/seolab/termModel) are kept beside the
+// pool; v10 pools are rebuilt once, from the saved Google pages (no search, no proxy data).
+const termsCacheKey = (keyword: string, region: string, n: number) => ({ terms: keyword.toLowerCase().trim(), region, n, v: 11 });
 // True when the keyword's terms are still kept (fetched within the last 30 days): asking costs nothing.
 // Terms built from another engine's results (Google refused that day) are kept 1 day, not 30: the next day's
 // Google page 1 (what the rank check reads) replaces them.
@@ -420,6 +422,11 @@ export async function getTermsForKeyword(keyword: string, o: { pages?: number; r
   const withText = [...got.values()].slice(0, n);
   if (!withText.length) throw new Error(lastError || `No ranking page could be read for "${keyword}"`);
   const basedOn = usedEngines.size === 1 && usedEngines.has('google') ? 'google' : [...usedEngines].join('+');
+  // The model's pick (the lab's coverage terms, lib/seolab/termModel); the pool below stays as it was for every other
+  // reader. A model that cannot run leaves the earlier rule-based pick in place.
+  const model = await import('../seolab/termModel')
+    .then((m) => (m.termModelOn() ? { name: m.MODEL_NAME, terms: m.modelTermsFor(keyword, withText.map((x) => ({ url: x.url, text: x.extracted!.content! }))) } : null))
+    .catch((e) => { console.error('[seolab] term model failed:', e?.message || e); return null; });
   const result = {
     editorId: null,
     source: 'openserp',
@@ -427,6 +434,7 @@ export async function getTermsForKeyword(keyword: string, o: { pages?: number; r
     quality: withText.length < LOW_QUALITY_BELOW ? 'low' : 'ok',
     pages: withText.map((x) => x.url),
     terms: buildTerms(withText.map((x) => x.extracted!.content!)),
+    ...(model?.terms.length ? { modelTerms: model.terms, termModel: model.name } : {}),
   };
   await cachePut(termsKey, result);
   return result;

@@ -86,7 +86,8 @@ export function planMarks(plan: any, keywords: string[]): Record<string, PlanMar
 // showed none of it (user, 30 Dec 2026). No new SE Ranking call: read from the plan. A value is a number, or null
 // when SE Ranking had none (the strategy leaves India volume and difficulty empty for keywords the site already
 // ranks for). Keywords without any number get no entry. Pure, for tests.
-export type PlanMetric = { us: number | null; india: number | null; kd: number | null };
+// cpc: SE Ranking's average cost per click in the US database (the lab's own fetch; the strategy has none).
+export type PlanMetric = { us: number | null; india: number | null; kd: number | null; cpc?: number | null };
 export function planMetrics(plan: any, keywords: string[]): Record<string, PlanMetric> {
   const clean = (k: unknown) => String(k || '').toLowerCase().trim();
   const num = (m: any): number | null => {

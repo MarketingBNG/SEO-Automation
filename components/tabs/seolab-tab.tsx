@@ -18,6 +18,7 @@ import { useRole } from '@/hooks/use-role';
 import { StatusTag, type Tone } from '@/components/shared/status-dot';
 import { StatusBadge } from '@/components/shared/status-badge';
 import { narrowCloneTerms, PROMPT_TERMS } from '@/lib/seolab/termSelect';
+import { RefreshCw } from 'lucide-react';
 
 type RankRow = { keyword: string; engine: string; position: number | null; url: string | null; checked: number; error?: string };
 type SerpDetail = {
@@ -184,6 +185,8 @@ export default function SeoLabTab() {
   const [serverSerp, setServerSerp] = useState<string[]>([]);
   // Per-keyword Retry (employees and admin): 'busy' while it runs, else the last message ('' = none).
   const [retrying, setRetrying] = useState<Record<string, string>>({});
+  // The admin's refresh button on a volume box: true while that keyword's latest numbers are fetched.
+  const [volumeBusy, setVolumeBusy] = useState<Record<string, boolean>>({});
   // Site check (lib/seolab/siteMatch.ts): per keyword, does usaindiacfo.com already cover it (refresh), or does it
   // need a new post with a distinct angle, or a new post. Claude Opus 5.5 decides, once per keyword list.
   const [siteCheck, setSiteCheck] = useState<any>(null);
@@ -281,7 +284,8 @@ export default function SeoLabTab() {
   }, []);
 
   // The site check loads with the keyword list and starts by itself the first time for this list (one Claude
-  // call for all keywords); while it runs the page asks again every 20 s. Recheck site (admin) runs it again.
+  // call for all keywords); while it runs the page asks again every 20 s. A failed one starts again by itself (lib/seolab/siteMatch.ts autoRetryDue),
+  // and the daily run starts it too. Recheck site (admin) runs it again at any time.
   const keywordList = keywords.join('|');
   useEffect(() => {
     if (!keywordList) return;
@@ -291,7 +295,8 @@ export default function SeoLabTab() {
       try {
         let r = await labFetch('/api/seolab/site-check', { cache: 'no-store' });
         if (cancelled) return;
-        if (r.ok && r.body?.check?.status === 'none' && first) r = await labFetch('/api/seolab/site-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        // None yet, or a failed one: the server starts it (a failed one only when its retry is due, lib/seolab/siteMatch.ts).
+        if (r.ok && (r.body?.check?.status === 'none' || r.body?.check?.status === 'failed') && first) r = await labFetch('/api/seolab/site-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
         if (cancelled) return;
         if (r.ok && r.body?.check) setSiteCheck(r.body.check);
         else if (!r.ok) setSiteCheck({ status: 'failed', error: r.body?.error || `HTTP ${r.status}` });
@@ -625,6 +630,22 @@ export default function SeoLabTab() {
   // Retry one keyword whose data did not come (an error, a timeout, a busy engine): the same rank and terms
   // calls as Get keyword data, for this keyword only, and only the part that is missing. The guard's daily cap
   // and the Webshare-only rule apply as always; at the cap it says so instead of trying again.
+  // Latest SE Ranking volume, difficulty and CPC for one keyword (app/api/seolab/volume): 200 credits a press.
+  async function refreshVolume(kw: string) {
+    setVolumeBusy((m) => ({ ...m, [kw]: true }));
+    try {
+      const r = await labFetch('/api/seolab/volume', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keyword: kw }) });
+      if (!r.ok) { toast(r.body?.error || `HTTP ${r.status}`); return; }
+      const m = r.body.metric;
+      if (m) setPlanMetric((p) => ({ ...p, [kw]: { us: m.us ?? p[kw]?.us ?? null, india: m.india ?? p[kw]?.india ?? null, kd: m.kd ?? p[kw]?.kd ?? null, cpc: m.cpc ?? p[kw]?.cpc ?? null } }));
+      toast(`Latest volume for "${kw}": ${r.body.credits} SE Ranking credits (${r.body.spentThisMonth} of ${r.body.cap} used this month).`);
+    } catch (e: any) {
+      toast(String(e?.message || e));
+    } finally {
+      setVolumeBusy((m) => ({ ...m, [kw]: false }));
+    }
+  }
+
   async function retryKeyword(kw: string) {
     setRetrying((m) => ({ ...m, [kw]: 'busy' }));
     let msg = '';
@@ -681,6 +702,12 @@ export default function SeoLabTab() {
   };
   const sm = statusMeta[status];
 
+  // Columns of the keyword table: arrow, keyword, action, rank (admin), US, India, KD, CPC, refresh (admin), status,
+  // button. The header row and every keyword row use the same template, so the columns line up.
+  const rowCols = isAdmin
+    ? 'sm:grid-cols-[0.75rem_minmax(8rem,1.5fr)_minmax(8rem,1.5fr)_5.5rem_4rem_4rem_2.25rem_3.75rem_1rem_7rem_6.75rem]'
+    : 'sm:grid-cols-[0.75rem_minmax(8rem,1.5fr)_minmax(8rem,1.5fr)_4rem_4rem_2.25rem_3.75rem_7rem_6.75rem]';
+
   const visiblePrompts = prompts
     .filter((p) => !query || p.keyword.toLowerCase().includes(query.toLowerCase()))
     .sort((a, b) => {
@@ -701,8 +728,8 @@ export default function SeoLabTab() {
               <CardTitle>Prompts</CardTitle>
               <CardDescription>
                 {isAdmin
-                  ? <>One blog prompt per keyword of the {kwSource}. Get the keyword data, then press Build prompt on a keyword. No AI credits used.</>
-                  : <>One blog prompt per keyword of this month&apos;s strategy. Press Build prompt on a keyword, then Copy and paste it into Claude.ai.</>}
+                  ? <>One prompt per keyword: Get keyword data, then Create prompt.</>
+                  : <>Press Create prompt, then Copy and paste it into Claude.ai.</>}
               </CardDescription>
             </div>
             {copied && <Badge variant="secondary" aria-live="polite">{copied}</Badge>}
@@ -851,6 +878,20 @@ export default function SeoLabTab() {
                 )}
               </div>
 
+              <div className={`hidden gap-x-3 px-3 text-[11px] font-medium uppercase tracking-wide text-muted-foreground sm:grid ${rowCols}`} aria-hidden>
+                <span />
+                <span>Keyword</span>
+                <span>Action</span>
+                {isAdmin && <span>Rank</span>}
+                <span className="text-right" title="Monthly searches in the US">US</span>
+                <span className="text-right" title="Monthly searches in India">India</span>
+                <span className="text-right" title="Keyword difficulty, 0 to 100">KD</span>
+                <span className="text-right" title="Cost per click in the US">CPC</span>
+                {isAdmin && <span />}
+                <span>Status</span>
+                <span />
+              </div>
+
               {visiblePrompts.map((p) => {
                 const r = ranks[p.keyword];
                 const t = terms[p.keyword];
@@ -865,10 +906,27 @@ export default function SeoLabTab() {
                 const all = t?.terms?.length ? (narrowCloneTerms(t, { keyword: p.keyword })?.terms || []).slice(0, PROMPT_TERMS) : [];
                 return (
                   <details key={p.keyword} className="group rounded-lg border" onToggle={(e) => { if ((e.currentTarget as HTMLDetailsElement).open) void loadSavedPrompt(p.keyword); }}>
-                    <summary className="flex cursor-pointer items-start gap-2 p-3 text-sm [&::-webkit-details-marker]:hidden">
-                      <span aria-hidden className="mt-0.5 text-muted-foreground transition-transform group-open:rotate-90">▸</span>
-                      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
-                        <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{p.keyword}</span>
+                    {/* One row of the keyword table (user, 30 Dec 2026): the columns of the header above on a wide
+                        screen; on a phone the cells wrap as before and the numbers show as one line. */}
+                    <summary className={`flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 p-3 text-sm sm:grid ${rowCols} [&::-webkit-details-marker]:hidden`}>
+                      <span aria-hidden className="text-muted-foreground transition-transform group-open:rotate-90">▸</span>
+                      <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{p.keyword}</span>
+                      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <PlanMarkTag mark={planMark[p.keyword]} withUrl />
+                        {!sameAsPlan(planMark[p.keyword], siteCheck?.verdicts?.[p.keyword]) && <SiteVerdictTag check={siteCheck} keyword={p.keyword} label="Site check: " />}
+                      </span>
+                      {isAdmin && (
+                        <span className="text-xs text-muted-foreground">
+                          {!r || r.error ? '—' : r.position ? `#${r.position}` : `not in top ${r.checked || 30}`}
+                        </span>
+                      )}
+                      <MetricCell m={planMetric[p.keyword]} k="us" />
+                      <MetricCell m={planMetric[p.keyword]} k="india" />
+                      <MetricCell m={planMetric[p.keyword]} k="kd" />
+                      <MetricCell m={planMetric[p.keyword]} k="cpc" />
+                      {isAdmin && <span className="hidden sm:block"><RefreshVolumeButton busy={!!volumeBusy[p.keyword]} onRefresh={() => void refreshVolume(p.keyword)} /></span>}
+                      <span className="sm:hidden"><VolumeLine m={planMetric[p.keyword]} inline /></span>
+                      <span className="flex flex-wrap items-center gap-1.5">
                         {busy ? (
                           <StatusTag tone="yellow" pulse>Building</StatusTag>
                         ) : text ? (
@@ -878,31 +936,17 @@ export default function SeoLabTab() {
                         )}
                         {!st.complete && (retrying[p.keyword] === 'busy'
                           ? <StatusTag tone="yellow" pulse>Retrying</StatusTag>
-                          : <span className="text-xs text-muted-foreground">data incomplete{isAdmin ? ` · ${st.reason}` : ''}</span>)}
-                        {isAdmin && (
-                          <span className="text-xs text-muted-foreground">
-                            {!r || r.error ? 'rank —' : r.position ? `rank #${r.position}` : `not in top ${r.checked || 30}`}
-                          </span>
-                        )}
-                        <PlanMarkTag mark={planMark[p.keyword]} withUrl />
-                        <span className="sm:hidden"><VolumeLine m={planMetric[p.keyword]} inline /></span>
-                        {!sameAsPlan(planMark[p.keyword], siteCheck?.verdicts?.[p.keyword]) && <SiteVerdictTag check={siteCheck} keyword={p.keyword} label="Site check: " />}
+                          : (
+                            <>
+                              <span className="text-xs text-muted-foreground" title={isAdmin ? st.reason : undefined}>data incomplete</span>
+                              <Button size="sm" variant="ghost" className="h-6 px-1.5 text-xs" onClick={(e) => { e.preventDefault(); void retryKeyword(p.keyword); }}>Retry</Button>
+                            </>
+                          ))}
                       </span>
-                      <VolumeBox m={planMetric[p.keyword]} />
-                      {!st.complete && retrying[p.keyword] !== 'busy' && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="shrink-0"
-                          onClick={(e) => { e.preventDefault(); void retryKeyword(p.keyword); }}
-                        >
-                          Retry
-                        </Button>
-                      )}
                       <Button
                         size="sm"
                         variant="outline"
-                        className="shrink-0"
+                        className="shrink-0 justify-self-end"
                         disabled={busy}
                         onClick={(e) => {
                           e.preventDefault();
@@ -1413,19 +1457,21 @@ function LabPillars({ s, preview = false }: { s: LabSections; preview?: boolean 
 
 // Site check (lib/seolab/siteMatch.ts): what usaindiacfo.com already has for a keyword.
 const SITE_LABEL: Record<string, { text: string; tone: Tone }> = {
-  refresh: { text: 'Refresh', tone: 'yellow' },
-  angle: { text: 'New angle', tone: 'neutral' },
-  new: { text: 'New', tone: 'green' },
+  refresh: { text: 'Update old blog', tone: 'yellow' },
+  angle: { text: 'New blog, new angle', tone: 'neutral' },
+  new: { text: 'New blog', tone: 'green' },
 };
 
 function siteCheckLine(check: any): string {
   if (!check || check.status === 'none') return '';
   if (check.status === 'running') return 'Checking usaindiacfo.com for each keyword (Claude Opus 5.5, a few minutes)…';
-  if (check.status === 'failed') return `Site check failed: ${check.error || 'unknown error'}`;
+  if (check.status === 'failed') return (check.attempts ?? 1) < 3
+    ? `Site check did not finish; it starts again by itself in about half an hour (${check.error || 'unknown error'})`
+    : `Site check did not finish after 3 tries; press Recheck site once the cause is fixed (${check.error || 'unknown error'})`;
   const v = Object.values(check.verdicts || {}) as any[];
   const n = (d: string) => v.filter((x) => x.decision === d).length;
   const when = check.finishedAt ? new Date(check.finishedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
-  return `On usaindiacfo.com: ${n('refresh')} refresh, ${n('angle')} new angle, ${n('new')} new${check.inventory ? ` (checked against ${check.inventory.posts} posts and ${check.inventory.pages} pages${when ? `, ${when}` : ''})` : ''}`;
+  return `On usaindiacfo.com: ${n('refresh')} update old blog, ${n('angle')} new angle, ${n('new')} new blog${check.inventory ? ` (checked against ${check.inventory.posts} posts and ${check.inventory.pages} pages${when ? `, ${when}` : ''})` : ''}`;
 }
 
 function SiteVerdictTag({ check, keyword, withUrl = false, label = '' }: { check: any; keyword: string; withUrl?: boolean; label?: string }) {
@@ -1484,35 +1530,41 @@ function sameAsPlan(mark: { decision: string; url: string } | undefined, v: any)
 }
 
 // SE Ranking's monthly search volume (US, India) and difficulty, as the strategy saved them (planMetrics).
-type PlanMetric = { us: number | null; india: number | null; kd: number | null };
+type PlanMetric = { us: number | null; india: number | null; kd: number | null; cpc?: number | null };
 function VolumeLine({ m, inline = false }: { m?: PlanMetric; inline?: boolean }) {
   if (!m) return null;
   const n = (v: number | null) => (v === null ? '—' : v.toLocaleString('en-US'));
-  const text = `Volume: US ${n(m.us)} · India ${n(m.india)}${m.kd !== null ? ` · KD ${m.kd}` : ''}`;
+  const cpc = m.cpc ?? null;
+  const text = `Volume: US ${n(m.us)} · India ${n(m.india)}${m.kd !== null ? ` · KD ${m.kd}` : ''}${cpc !== null ? ` · CPC $${cpc.toFixed(2)}` : ''}`;
   return inline
-    ? <span className="text-xs text-muted-foreground" title="Monthly searches from SE Ranking, saved in the strategy">{text}</span>
-    : <span className="block text-xs font-normal text-muted-foreground" title="Monthly searches from SE Ranking, saved in the strategy">{text}</span>;
+    ? <span className="text-xs text-muted-foreground" title="Monthly searches, keyword difficulty and US cost per click from SE Ranking (the strategy's numbers first, the rest fetched by the lab)">{text}</span>
+    : <span className="block text-xs font-normal text-muted-foreground" title="Monthly searches, keyword difficulty and US cost per click from SE Ranking (the strategy's numbers first, the rest fetched by the lab)">{text}</span>;
 }
 
-// The same numbers as a box on the right of a prompt row, next to its buttons (user, 30 Dec 2026); on a narrow
-// screen the row shows the inline line instead.
-function VolumeBox({ m }: { m?: PlanMetric }) {
-  if (!m) return null;
-  const n = (v: number | null) => (v === null ? '—' : v.toLocaleString('en-US'));
-  const cell = (label: string, v: string) => (
-    <span className="flex items-baseline gap-1">
-      <span className="text-[10px] uppercase tracking-wide text-muted-foreground">{label}</span>
-      <span className="font-medium tabular-nums">{v}</span>
-    </span>
-  );
-  const bar = <span aria-hidden className="h-3.5 w-px bg-border" />;
+// One number of a keyword's row in the keyword table (user, 30 Dec 2026): "…" = not fetched from SE Ranking yet,
+// "—" = SE Ranking has no data for it. Shown from the sm width; a phone shows VolumeLine instead.
+function MetricCell({ m, k }: { m?: PlanMetric; k: 'us' | 'india' | 'kd' | 'cpc' }) {
+  const cls = 'hidden text-right text-xs tabular-nums sm:block';
+  if (!m) return <span className={`${cls} text-muted-foreground`} title="Not fetched from SE Ranking yet">…</span>;
+  const v = m[k] ?? null;
+  if (v === null) return <span className={`${cls} text-muted-foreground`} title="SE Ranking has no data for this">—</span>;
+  return <span className={cls}>{k === 'cpc' ? `$${v.toFixed(2)}` : v.toLocaleString('en-US')}</span>;
+}
+
+// The admin's button next to a keyword's numbers: its latest volume, KD and CPC from SE Ranking (no automatic refresh
+// once kept; 200 credits a press).
+function RefreshVolumeButton({ onRefresh, busy = false }: { onRefresh: () => void; busy?: boolean }) {
   return (
-    <span className="hidden h-8 shrink-0 items-center gap-2.5 rounded-md border bg-muted/40 px-2.5 text-xs sm:inline-flex" title="Monthly searches from SE Ranking, saved in the strategy">
-      {cell('US', n(m.us))}
-      {bar}
-      {cell('India', n(m.india))}
-      {m.kd !== null && <>{bar}{cell('KD', String(m.kd))}</>}
-    </span>
+    <button
+      type="button"
+      disabled={busy}
+      onClick={(e) => { e.preventDefault(); e.stopPropagation(); onRefresh(); }}
+      className="text-muted-foreground hover:text-foreground disabled:opacity-50"
+      title="Get the latest volume, KD and CPC for this keyword from SE Ranking (200 credits)"
+      aria-label="Get the latest volume for this keyword"
+    >
+      <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
+    </button>
   );
 }
 

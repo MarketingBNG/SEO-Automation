@@ -69,3 +69,14 @@ test('a rank Google showed with only our domain names no page (the home page is 
   assert.deepEqual(m.rankLine('IN', { position: 9, url: 'https://usaindiacfo.com/usacfo/income-tax' }), { text: 'Google IN: our /usacfo/income-tax/ at #9', path: '/usacfo/income-tax/' });
   assert.equal(m.rankLine('IN', { position: null, url: '', checked: 24 }).text, 'Google IN: we are not in the top 24');
 });
+
+test('a failed site check starts again by itself: half an hour after the failure, at most 3 failures in a row', () => {
+  const now = Date.parse('2026-12-30T12:00:00Z');
+  const failed = (minsAgo: number, attempts?: number) => ({ key: 'k', status: 'failed' as const, startedAt: new Date(now - (minsAgo + 5) * 60_000).toISOString(), finishedAt: new Date(now - minsAgo * 60_000).toISOString(), keywords: ['itin'], ...(attempts ? { attempts } : {}) });
+  assert.equal(m.autoRetryDue(failed(31), now), true); // a record from before attempts were counted is one failure
+  assert.equal(m.autoRetryDue(failed(10), now), false);
+  assert.equal(m.autoRetryDue(failed(31, 2), now), true);
+  assert.equal(m.autoRetryDue(failed(300, 3), now), false);
+  assert.equal(m.autoRetryDue({ ...failed(31), status: 'done' }, now), false);
+  assert.equal(m.autoRetryDue(null, now), false);
+});

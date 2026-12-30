@@ -31,12 +31,18 @@ export type SiteCheck = {
   verdicts?: Record<string, SiteVerdict>;
   inventory?: { posts: number; pages: number; newest: string };
   by?: string;
+  attempts?: number; // runs that failed in a row for this list (the automatic retry stops at AUTO_RETRIES)
 };
 
 export type SitePage = { url: string; path: string; kind: 'post' | 'page'; title: string; meta: string; updated: string; published: string; words: number; headings: string[]; faq: string[]; intro: string };
 
 const MODEL = () => process.env.LAB_SITE_CHECK_MODEL || 'claude-opus-5-5';
 const STALE_MS = 50 * 60_000; // a check still "running" after this long died with a restart: it may start again
+// A failed check starts again by itself (page open or the daily run), at most AUTO_RETRIES times in a row for one list
+// and RETRY_AFTER_MS after the last failure, so a lasting fault cannot spend Claude credits on every page load.
+// Recheck site (admin) still runs it at any time (user, 30 Dec 2026: no button press needed).
+export const AUTO_RETRIES = 3;
+export const RETRY_AFTER_MS = 30 * 60_000;
 const PAGES_KEY = 'lab-site-pages:v1';
 const PAGES_TTL = 7 * 86_400_000;
 
@@ -274,18 +280,28 @@ export const siteCheckKey = (keywords: string[], notes: Record<string, string>, 
 
 export async function getSiteCheck(key: string): Promise<SiteCheck | null> {
   const v = (await kvGet<SiteCheck>(key).catch(() => null))?.value || null;
-  if (v?.status === 'running' && Date.now() - Date.parse(v.startedAt) > STALE_MS) return { ...v, status: 'failed', error: 'The check stopped (the server restarted). Press Recheck site.' };
+  if (v?.status === 'running' && Date.now() - Date.parse(v.startedAt) > STALE_MS) return { ...v, status: 'failed', finishedAt: v.finishedAt || new Date(Date.parse(v.startedAt) + STALE_MS).toISOString(), error: 'The check stopped (the server restarted). It starts again by itself.' };
   return v;
 }
 
 const running = new Set<string>();
-/** Starts the check in the background (once per keyword list; force: again). Returns the record as it stands. */
+/** A failed check that may start again on its own now: under AUTO_RETRIES failures in a row, RETRY_AFTER_MS after the last. */
+export function autoRetryDue(cur: SiteCheck | null, now = Date.now()): boolean {
+  if (cur?.status !== 'failed') return false;
+  const last = Date.parse(cur.finishedAt || cur.startedAt);
+  return (cur.attempts ?? 1) < AUTO_RETRIES && (!Number.isFinite(last) || now - last >= RETRY_AFTER_MS);
+}
+
+/** Starts the check in the background (once per keyword list; a failed one again on its own, see autoRetryDue; force:
+ *  again in any case). Returns the record as it stands. */
 export async function startSiteCheck(keywords: string[], notes: Record<string, string>, period: string, { force = false, by = '' } = {}): Promise<SiteCheck> {
   const key = siteCheckKey(keywords, notes, period);
   const cur = await getSiteCheck(key);
   if (running.has(key) || (cur?.status === 'running')) return cur || { key, status: 'running', startedAt: new Date().toISOString(), keywords };
-  if (cur && !force && (cur.status === 'done' || cur.status === 'failed')) return cur;
-  const rec: SiteCheck = { key, status: 'running', startedAt: new Date().toISOString(), keywords, by };
+  if (cur && !force && (cur.status === 'done' || (cur.status === 'failed' && !autoRetryDue(cur)))) return cur;
+  // Failures in a row so far: kept through an automatic retry, back to none when the admin forces a new check.
+  const failedBefore = cur?.status === 'failed' && !force ? (cur.attempts ?? 1) : 0;
+  const rec: SiteCheck = { key, status: 'running', startedAt: new Date().toISOString(), keywords, by, ...(failedBefore ? { attempts: failedBefore } : {}) };
   await kvSet(key, rec);
   running.add(key);
   void (async () => {
@@ -300,7 +316,7 @@ export async function startSiteCheck(keywords: string[], notes: Record<string, s
       const newest = [...inv.posts].map((p) => p.updated).sort().pop() || '';
       await kvSet(key, { ...rec, status: 'done', finishedAt: new Date().toISOString(), verdicts, inventory: { posts: inv.posts.length, pages: inv.pages.length, newest } } satisfies SiteCheck);
     } catch (e: any) {
-      await kvSet(key, { ...rec, status: 'failed', finishedAt: new Date().toISOString(), error: String(e?.message || e).slice(0, 400) } satisfies SiteCheck).catch(() => {});
+      await kvSet(key, { ...rec, status: 'failed', finishedAt: new Date().toISOString(), error: String(e?.message || e).slice(0, 400), attempts: failedBefore + 1 } satisfies SiteCheck).catch(() => {});
     } finally {
       running.delete(key);
     }

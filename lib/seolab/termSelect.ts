@@ -202,6 +202,11 @@ export function selectTerms(raw: RawTerm[] | null | undefined, options: SelectOp
 // with the terms narrowed, everything else (editorId, source, pages) untouched.
 export function narrowCloneTerms(result: any, { keyword = '', limit = PLAN_TERMS }: { keyword?: string; limit?: number } = {}) {
   if (!result || !Array.isArray(result.terms)) return result;
+  // The trained model's terms (lib/seolab/termModel), already in Surfer's order, when the pool has them.
+  if (Array.isArray(result.modelTerms) && result.modelTerms.length) {
+    const terms = result.modelTerms.slice(0, limit);
+    return { ...result, terms, termSelection: { model: result.termModel || 'model', considered: result.modelTerms.length, kept: terms.length } };
+  }
   const selection = selectTerms(result.terms, {
     limit,
     keyword,
