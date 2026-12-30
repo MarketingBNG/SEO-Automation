@@ -354,10 +354,12 @@ async function callClaude(systemPrompt, userMessages, signal, opts: any = {}) {
 
 // Haiku has only the basic web search tool; the dynamic-filtering version is Opus and Sonnet only.
 const searchTool = (model: string): any => (/haiku/.test(model) ? 'web_search_20250305' : 'web_search_20260209');
+// No searches (maxUses 0): the tool is left out. The Batch API refuses max_uses 0 ("Input should be greater than 0").
+const searchTools = (model: string, maxUses: number): any => (maxUses > 0 ? { tools: [{ type: searchTool(model), name: 'web_search', max_uses: maxUses }] } : {});
 
 // The request one batch part sends (the same shape in callClaude's check and in callClaudeLive).
 function batchParamsFor(systemPrompt, messages, { maxUses = 8, effort = 'high', model = MODEL }: any = {}) {
-  return { model, max_tokens: 32000, output_config: { effort }, system: systemPrompt, tools: [{ type: searchTool(model), name: 'web_search', max_uses: maxUses }], messages };
+  return { model, max_tokens: 32000, output_config: { effort }, system: systemPrompt, ...searchTools(model, maxUses), messages };
 }
 
 async function callClaudeLive(systemPrompt, userMessages, signal, { maxUses = 8, effort = 'high', batch = false, model = MODEL, feature = 'other', maxParts = 40, onActivity, idleMs = IDLE_MS(), cache = false, collectOnly = false }: any = {}) {
@@ -449,7 +451,7 @@ async function callClaudeLive(systemPrompt, userMessages, signal, { maxUses = 8,
       ...(/haiku/.test(model) ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }),
       output_config: { effort },
       system: cached.system,
-      tools: [{ type: searchTool(model), name: 'web_search', max_uses: maxUses }],
+      ...searchTools(model, maxUses),
       messages: cached.messages,
     };
     if (part > 0) report(`research continues (part ${part + 1})`);
