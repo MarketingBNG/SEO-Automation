@@ -5,6 +5,7 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 affects most: writer, fact-check, ops, seo, publisher, social.
 
 ## 2026-12-30
+- (seo) SEO Lab: the admin's Add 100 MB for today now works at any time of the day, not only after today's Webshare data share is used up; the 100 MB comes on top of today's share (or of what was used, if more). Still once a day, and the month cap and its 100 MB reserve still hold.
 - (seo) SEO Lab site check: it stopped with "max_uses: Input should be greater than 0", because a request with no web searches still sent the search tool and the Batch API refuses that. The tool is now left out when no search is asked (the banner, lessons, strategy review and topic calls, which do not search either, send the same request otherwise). The admin presses Recheck site once.
 - (seo) SEO Lab: opening a keyword shows its SEO, AEO, GEO and SXO boxes at once, from the saved prompt or, before one is built, from data already saved (Google results, SE Ranking answers, kept terms), with no search and no credits; what is not collected yet is named, and a blue Create prompt button sits at the top.
 - (seo) SEO Lab: SE Ranking search volume (US, India) and keyword difficulty in a box next to each keyword. The lab fetches what the strategy lacks in its daily run (POST /keywords/export, about 100 credits per market, so about 200 per new keyword list), keeps each answer 30 days, a "no data" answer too, and stops at a monthly cap of 1,000 credits (settings key lab_volume_monthly_cap). Production's strategy is not changed.
