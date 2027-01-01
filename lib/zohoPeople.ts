@@ -213,10 +213,10 @@ export const liveDeps: PunchDeps = { punchIn, findPunch };
 import { windowFromReport, type AttendanceWindow } from './attendanceParse';
 export { windowFromReport, parseZohoTime, type AttendanceWindow } from './attendanceParse';
 
-// The person's Zoho People check-in to check-out for an IST day. Null when not connected or no complete
-// record yet; throws on an API error (the caller retries later).
+// The person's Zoho People check-in to check-out for an IST day. Null when there is no complete record
+// yet; throws when not connected or on an API error (the caller shows the reason and retries later).
 export async function attendanceWindow(email: string, day: string): Promise<AttendanceWindow | null> {
-  if (!(await isConnected(email))) return null;
+  if (!(await isConnected(email))) throw new Error('Zoho People is not connected for this person.');
   const token = await accessToken(email);
   const api = await peopleApiHost(email);
   const url = new URL(`${api}/people/api/attendance/getUserReport`);

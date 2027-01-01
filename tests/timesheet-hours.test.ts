@@ -68,7 +68,7 @@ const db = Boolean(process.env.DATABASE_URL) && !process.env.DATABASE_URL!.inclu
 
 async function dbSetup() {
   const prisma = require('../lib/prisma').default;
-  for (const t of ['timesheet_sync_queue', 'work_attendance', 'work_activity', 'team_members']) await prisma.$executeRawUnsafe(`DELETE FROM ${t}`).catch(() => {});
+  for (const t of ['timesheet_sync_queue', 'work_attendance', 'work_activity', 'attendance_punches', 'user_time_days', 'team_members']) await prisma.$executeRawUnsafe(`DELETE FROM ${t}`).catch(() => {});
   return prisma;
 }
 
@@ -161,7 +161,7 @@ test('anomaly over 9h (laptop left on): asks for Zoho People, then balances watc
 test('anomaly under 5h is balanced too; with no Zoho People check-out it waits', () => {
   const base = { span: { start: ist('10:00'), end: ist('12:00') }, busyDay: null, dayStart: DAY0, dayEnd: DAY1, activeMs: 2 * H };
   const d: any = decideDay({ ...base, attendance: { start: ist('09:30'), end: ist('18:00') } });
-  assert.deepEqual([d.mode, d.hours, d.watcherH, d.physicalH], ['balanced', 8.5, 2, 6.5]);
+  assert.deepEqual([d.mode, d.hours, d.watcherH, d.physicalH], ['balanced', 8, 2, 6]);
   assert.ok('wait' in (decideDay({ ...base, attendance: null }) as any));
 });
 
@@ -170,4 +170,56 @@ test('boundaries: exactly 5h and 9h are normal; 9.02h is an anomaly', () => {
   assert.equal(at(5).mode, 'normal');
   assert.equal(at(9).mode, 'normal');
   assert.equal(at(9.02).needsAttendance, true);
+});
+
+test('Zoho People report: the documented format (month as a word, date key at the top level)', () => {
+  const day = '2026-12-14';
+  const rep = (FirstIn: string, LastOut: string, TotalHours = '00:00') => ({ [day]: { FirstIn, LastOut, TotalHours, Status: 'Present' } });
+  assert.deepEqual(windowFromReport(rep('14-Dec-2026 10:10 AM', '14-Dec-2026 07:30 PM', '09:20'), day), { start: ist('10:10'), end: ist('19:30') });
+  assert.equal(windowFromReport(rep('14-Dec-2026 10:10 AM', '-'), day), null, 'not checked out yet');
+  // Check-out after midnight belongs to the next date.
+  const late = windowFromReport(rep('14-Dec-2026 04:00 PM', '15-Dec-2026 01:00 AM'), day)!;
+  assert.equal((late.end - late.start) / H, 9);
+  assert.throws(() => windowFromReport(rep('Dec 14 10.10', 'Dec 14 19.30'), day), /not understood/);
+});
+
+test('balanced days: 2h and 13h watcher days both become 8h on a full attendance; a half day stays a half day', () => {
+  const day = (from: string, to: string, inAt: string, outAt: string, activeH: number) => decideDay({ span: { start: ist(from), end: ist(to) }, busyDay: [], dayStart: DAY0, dayEnd: DAY1, activeMs: activeH * H, attendance: { start: ist(inAt), end: ist(outAt) } }) as any;
+  const long = day('10:00', '23:00', '10:00', '19:30', 10);
+  assert.deepEqual([long.hours, long.watcherH, long.physicalH], [8, 8, 0]);
+  assert.match(long.note, /10:00-19:30 IST \(9\.5h, logged as the 8h maximum\)/);
+  assert.equal(day('10:00', '12:00', '10:00', '18:30', 2).hours, 8);
+  const half = day('10:00', '12:00', '10:00', '14:00', 2);
+  assert.equal(half.hours, 4);
+  assert.doesNotMatch(half.note, /maximum/);
+});
+
+test('a day with no watcher time is never normal, even with 8h of calendar blocks', () => {
+  const d: any = decideDay({ span: null, busyDay: [{ start: ist('09:00'), end: ist('17:00') }], dayStart: DAY0, dayEnd: DAY1, activeMs: 0 });
+  assert.equal(d.needsAttendance, true);
+});
+
+test('sync: a day the watcher missed is queued from the check-in or dashboard use and posted once', { skip: !db }, async () => {
+  const prisma = await dbSetup();
+  const { enqueuePriorDays, processQueue } = require('../lib/timesheetSync') as typeof import('../lib/timesheetSync');
+  const email = 'm@x.com';
+  await prisma.team_members.create({ data: { email, name: 'M', role: 'user', team: 'marketing', blocked: false } });
+  await prisma.attendance_punches.create({ data: { email, day: '2026-12-10', status: 'confirmed' } });
+  await prisma.user_time_days.create({ data: { email, day: '2026-12-11', active_ms: 60000 } });
+  await prisma.attendance_punches.create({ data: { email, day: '2026-12-12', status: 'failed' } });
+  await prisma.attendance_punches.create({ data: { email, day: '2026-12-15', status: 'confirmed' } }); // today: never
+  // Already posted: must not be queued again because of its check-in.
+  await prisma.work_attendance.create({ data: { email, day: '2026-12-09', first_at: '2026-12-09 04:00:00', last_at: '2026-12-09 12:00:00', logged_at: '2026-12-10 01:00:00' } });
+  await prisma.attendance_punches.create({ data: { email, day: '2026-12-09', status: 'confirmed' } });
+  const posts: any[] = [];
+  const deps = {
+    logTime: async (_e: string, _p: string, day: string, hours: number) => { posts.push([day, hours]); return { zohoLogId: 'z' }; },
+    // Only 10 Dec has a Zoho People record.
+    dayHours: async (_e: string, day: string, att: any) => decideDay({ span: att.first_at ? { start: 0, end: 1 } : null, busyDay: null, dayStart: DAY0, dayEnd: DAY1, activeMs: 0, attendance: day === '2026-12-10' ? { start: ist('10:00'), end: ist('19:00') } : null }) as any,
+  };
+  assert.equal((await enqueuePriorDays(email, '2026-12-15')).queued, 2);
+  await processQueue(deps);
+  await enqueuePriorDays(email, '2026-12-15');
+  await processQueue(deps);
+  assert.deepEqual(posts, [['2026-12-10', 8]], 'posted once; the day without attendance waits');
 });

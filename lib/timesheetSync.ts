@@ -46,9 +46,20 @@ export async function enqueuePriorDays(email: string, today: string = istDay()):
   // window keeps that bounded.
   const since = new Date(Date.parse(`${today}T00:00:00Z`) - LOOKBACK_DAYS * 86400000).toISOString().slice(0, 10);
   const atts = await prisma.work_attendance.findMany({ where: { email: who, day: { lt: today, gte: since }, logged_at: null } });
+  // Days the watcher missed (not running on the laptop): a check-in or dashboard use shows the person was
+  // there. Their hours can only come from Zoho People; with no check-in/out there, the day waits.
+  const range = { email: who, day: { lt: today, gte: since } };
+  const [punches, dash, logged] = await Promise.all([
+    prisma.attendance_punches.findMany({ where: { ...range, status: 'confirmed' }, select: { day: true } }),
+    prisma.user_time_days.findMany({ where: { ...range, active_ms: { gt: 0 } }, select: { day: true } }),
+    prisma.work_attendance.findMany({ where: { ...range, logged_at: { not: null } }, select: { day: true } }),
+  ]);
+  const posted = new Set(logged.map((l: any) => l.day));
+  const days = new Set<string>(atts.filter((a: any) => spanHours(a.first_at, a.last_at) > 0).map((a: any) => a.day));
+  for (const e of [...punches, ...dash]) if (!posted.has(e.day)) days.add(e.day);
   let queued = 0;
-  for (const a of atts) {
-    if (spanHours(a.first_at, a.last_at) <= 0) continue; // skip days with no recorded work
+  for (const day of [...days].sort()) {
+    const a = { day };
     const existing = await prisma.timesheet_sync_queue.findUnique({ where: { email_day: { email: who, day: a.day } } });
     if (existing?.status === 'done') continue;
     await prisma.timesheet_sync_queue.upsert({
@@ -101,9 +112,9 @@ export async function processQueue(deps: SyncDeps, limit = 100) {
 async function syncQueuedDay(r: any, deps: SyncDeps) {
   const where = { email_day: { email: r.email, day: r.day } };
   const att = await prisma.work_attendance.findUnique({ where });
-  if (!att) return mark(r, 'skipped', 'no attendance recorded');
-  if (att.logged_at) return mark(r, 'done', 'already logged', att.zoho_log_id); // idempotent: never re-post
-  if (spanHours(att.first_at, att.last_at) <= 0) return mark(r, 'skipped', 'no recorded work');
+  if (!att && !deps.dayHours) return mark(r, 'skipped', 'no attendance recorded');
+  if (att?.logged_at) return mark(r, 'done', 'already logged', att.zoho_log_id); // idempotent: never re-post
+  if (!deps.dayHours && spanHours(att.first_at, att.last_at) <= 0) return mark(r, 'skipped', 'no recorded work');
 
   // The hours to post. Live: the normal watcher day plus outside meetings when it is 5-9h; otherwise balanced
   // from Zoho People. An abnormal day with no Zoho People record yet is skipped and re-queued next hour.
@@ -112,9 +123,9 @@ async function syncQueuedDay(r: any, deps: SyncDeps) {
   if (deps.dayHours) {
     let d: DayHours;
     try {
-      d = await deps.dayHours(r.email, r.day, att);
+      d = await deps.dayHours(r.email, r.day, att || { first_at: null, last_at: null });
     } catch (e: any) {
-      return mark(r, 'skipped', `attendance not readable yet: ${String(e?.message || e).slice(0, 150)}`);
+      return mark(r, 'skipped', `attendance not readable yet: ${String(e?.message || e).slice(0, 400)}`);
     }
     if ('wait' in d) return mark(r, 'skipped', d.wait);
     hours = d.hours;
@@ -127,7 +138,8 @@ async function syncQueuedDay(r: any, deps: SyncDeps) {
   await prisma.timesheet_sync_queue.update({ where, data: { status: 'syncing', attempts: { increment: 1 }, updated_at: sqlNow() } });
   try {
     const res = await deps.logTime(r.email, r.project_id, r.day, hours, notes);
-    await prisma.work_attendance.update({ where, data: { logged_at: sqlNow(), zoho_log_id: res.zohoLogId || null } });
+    // No row when the watcher missed the day: the queue's 'done' keeps it from being posted again.
+    await prisma.work_attendance.updateMany({ where: { email: r.email, day: r.day }, data: { logged_at: sqlNow(), zoho_log_id: res.zohoLogId || null } });
     return mark(r, 'done', null, res.zohoLogId, hours);
   } catch (e: any) {
     const msg = String(e?.message || e);

@@ -10,6 +10,8 @@
 //   2. Activity watcher active time counts inside that.
 //   3. Google Calendar busy time inside check-in to check-out counts as online meetings.
 //   4. Whatever is left is physical meetings.
+//   5. At most BALANCED_MAX hours are logged; the real check-in and check-out stay in the note.
+// A day the watcher missed completely (not running) is balanced the same way.
 // With no complete Zoho People record for an abnormal day (not connected, not checked out) it waits.
 import type { Interval } from './googleCalendar';
 
@@ -19,6 +21,9 @@ export const MAX_DAY_HOURS = 16;
 // The normal range for a day (watcher span plus outside meetings), inclusive.
 export const NORMAL_MIN = 5;
 export const NORMAL_MAX = 9;
+
+// The most a balanced day is logged for. A shorter real attendance (a half day) stays as it is.
+export const BALANCED_MAX = 8;
 
 export type DayInputs = {
   attendance: { start: number; end: number } | null; // Zoho People check-in / check-out (epoch ms)
@@ -51,11 +56,12 @@ export function busyWithin(busy: Interval[], start: number, end: number): number
 }
 
 // Pure: the day's hours and split from its inputs. Tested without Zoho, Google or a database.
-export function splitDay(i: DayInputs): DayHours {
+export function splitDay(i: DayInputs, maxHours = Infinity): DayHours {
   if (!i.attendance) return { wait: 'waiting for Zoho People check-in and check-out' };
-  const dayMs = i.attendance.end - i.attendance.start;
-  if (dayMs <= 0) return { wait: 'Zoho People check-out is not after check-in' };
-  if (dayMs > MAX_DAY_HOURS * 3600000) return { wait: `Zoho People shows over ${MAX_DAY_HOURS}h (check-out missing?)` };
+  const fullMs = i.attendance.end - i.attendance.start;
+  const dayMs = Math.min(fullMs, maxHours * 3600000);
+  if (fullMs <= 0) return { wait: 'Zoho People check-out is not after check-in' };
+  if (fullMs > MAX_DAY_HOURS * 3600000) return { wait: `Zoho People shows over ${MAX_DAY_HOURS}h (check-out missing?)` };
   const watcher = Math.min(Math.max(0, i.activeMs || 0), dayMs);
   const meetings = i.busy ? Math.min(busyWithin(i.busy, i.attendance.start, i.attendance.end), dayMs - watcher) : 0;
   const hours = r2(dayMs);
@@ -63,7 +69,7 @@ export function splitDay(i: DayInputs): DayHours {
   const meetingH = i.busy ? r2(meetings) : null;
   const physicalH = Math.max(0, Math.round((hours - watcherH - (meetingH || 0)) * 100) / 100);
   const note =
-    `Attendance ${hhmm(i.attendance.start)}-${hhmm(i.attendance.end)} IST (${hours}h): ` +
+    `Attendance ${hhmm(i.attendance.start)}-${hhmm(i.attendance.end)} IST (${r2(fullMs)}h${fullMs > dayMs ? `, logged as the ${maxHours}h maximum` : ''}): ` +
     `activity watcher ${watcherH}h, ` +
     (meetingH === null ? 'online meetings n/a (calendar not connected), ' : `online meetings ${meetingH}h, `) +
     `physical meetings ${physicalH}h`;
@@ -89,7 +95,8 @@ export function decideDay(i: {
   attendance?: { start: number; end: number } | null;
 }): DayHours | { needsAttendance: true; normalH: number } {
   const n = normalDay(i.span, i.busyDay, i.dayStart, i.dayEnd);
-  if (n.hours >= NORMAL_MIN && n.hours <= NORMAL_MAX) {
+  // With no watcher time at all the day is never "normal": calendar blocks alone do not prove a working day.
+  if (n.spanH > 0 && n.hours >= NORMAL_MIN && n.hours <= NORMAL_MAX) {
     const laptop = i.span ? `${hhmm(i.span.start)}-${hhmm(i.span.end)} IST` : '';
     const note =
       `Recorded by the activity watcher: laptop ${laptop} (${n.spanH}h)` +
@@ -97,7 +104,7 @@ export function decideDay(i: {
     return { hours: n.hours, watcherH: n.spanH, meetingH: i.busyDay === null ? null : n.outsideH, physicalH: 0, note, mode: 'normal' };
   }
   if (i.attendance === undefined) return { needsAttendance: true, normalH: n.hours };
-  const d = splitDay({ attendance: i.attendance, activeMs: i.activeMs, busy: i.busyDay });
+  const d = splitDay({ attendance: i.attendance, activeMs: i.activeMs, busy: i.busyDay }, BALANCED_MAX);
   if ('wait' in d) return { wait: `${n.hours}h is outside ${NORMAL_MIN}-${NORMAL_MAX}h; ${d.wait}` };
   return { ...d, note: `Balanced (watcher day was ${n.hours}h): ${d.note}`, mode: 'balanced' };
 }
