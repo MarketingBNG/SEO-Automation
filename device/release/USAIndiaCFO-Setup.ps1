@@ -66,7 +66,7 @@ if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProces
 $dashboard = 'https://seo.usaindiacfo.us'
 # This release. Bump it for every release you publish (year.month.day.build); the launcher below carries
 # the same number, and laptops update to a published release only when its number is higher.
-$releaseVersion = '2027.1.1.1'
+$releaseVersion = '2026.12.2.1'
 $bundleUrl = 'https://github.com/SafeExamBrowser/seb-win-refactoring/releases/download/v3.10.3/SEB_3.10.3.960_SetupBundle.exe'
 $bundleHash = '716B25F77ADA22BFFDD223E147C3F21042D130C006347E35BD9BE2C91E51730B'
 $testedSebVersion = '3.10.3.960'
@@ -117,7 +117,7 @@ $elapsed = [Diagnostics.Stopwatch]::StartNew()
 
 # This launcher's release (the setup's $releaseVersion). The update check compares it with the release
 # the dashboard publishes.
-$launcherVersion = '2027.1.1.1'
+$launcherVersion = '2026.12.2.1'
 # The company code-signing certificate. An update is installed only if every downloaded script is signed
 # by exactly this certificate and matches the SHA-256 the dashboard lists.
 $pinnedThumbprint = '1990F7044C7686F9B2769958976B6378C615F847'
@@ -610,17 +610,7 @@ function New-TaskXml([string]$description, [string]$arguments, [bool]$daily) {
       "<CalendarTrigger><StartBoundary>$boundary905</StartBoundary><Enabled>true</Enabled><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>"
   }
   $encodedArgs = [Security.SecurityElement]::Escape($arguments)
-  $command = $shell
-  $repeat = ''
-  if (-not $daily) {
-    # The bridge runs all day. Windows Terminal (the Windows 11 default) shows a window even with
-    # -WindowStyle Hidden, and closing it stops the bridge, so run it with no window at all. Every 10
-    # minutes the task starts the bridge again if it stopped (IgnoreNew: never two at once).
-    $command = Join-Path $env:SystemRoot 'System32\conhost.exe'
-    $encodedArgs = [Security.SecurityElement]::Escape("--headless `"$shell`" $arguments")
-    $repeat = '<TimeTrigger><Repetition><Interval>PT10M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition><StartBoundary>2026-01-01T00:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger>'
-  }
-  $encodedShell = [Security.SecurityElement]::Escape($command)
+  $encodedShell = [Security.SecurityElement]::Escape($shell)
   # The SEB launcher may wait up to 3 minutes for the network and retry the gate for about 3 more.
   $limit = if ($daily) { 'PT10M' } else { 'PT0S' }
   return @"
@@ -628,7 +618,7 @@ function New-TaskXml([string]$description, [string]$arguments, [bool]$daily) {
   <RegistrationInfo><Description>$description</Description></RegistrationInfo>
   <Triggers>
     <LogonTrigger><Enabled>true</Enabled><UserId>$sid</UserId></LogonTrigger>
-    $calendar$repeat
+    $calendar
   </Triggers>
   <Principals><Principal id="Employee">
     <UserId>$sid</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel>
@@ -1075,8 +1065,6 @@ function Update-Training([switch]$Unattended) {
   [void](Register-ScheduledTask -TaskName $sebTask -Xml $sebXml -Force)
   Install-RuntimeScript $launcher $launcherSource $launcherCopy
   if ($updateBridge) { Install-RuntimeScript $watcher $watcherSource $bridgeCopy }
-  # Laptops set up earlier get the windowless, self-restarting task too.
-  if ($updateBridge) { [void](Register-ScheduledTask -TaskName $watcherTask -Xml $watcherXml -Force) }
   [IO.File]::WriteAllText($versionPath, $releaseVersion)
   $task = Get-ScheduledTask -TaskName $sebTask
   $times = @($task.Triggers | Where-Object { $_.StartBoundary } | ForEach-Object { ([DateTime]$_.StartBoundary).ToString('HH:mm') })
