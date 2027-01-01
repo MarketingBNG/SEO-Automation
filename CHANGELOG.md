@@ -4,6 +4,10 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 `main`. Format: `- (part) what changed and what it means for the work`, where the part is the one it
 affects most: writer, fact-check, ops, seo, publisher, social.
 
+## 2027-01-01
+- (ops) Timesheet auto-fill: days under 5h or over 9h were never filled, because the check-in and check-out times from Zoho People were not understood when the month is a word (15-Dec-2026 10:10 AM). They are read now, a time that is not understood or a person not connected is shown as the reason, and such a day is logged from check-in to check-out for at most 8h (the real times stay in the note; a half day stays a half day). Days the activity watcher missed completely are filled the same way when there was a check-in or dashboard use. Waiting days of the last 31 days are retried every hour.
+- (ops) Laptop setup release 2027.1.1.1 (source only, still to be signed and published): the activity reporting script runs with no window, since closing that window stopped it, and the task starts it again every 10 minutes if it stopped. Laptops already set up get this with the automatic update.
+
 ## 2026-12-30
 - (seo) SEO Lab Prompts: the admin's button reads Get missing data (N), and Data up to date (small, disabled) once every keyword has its rank and terms; an employee sees one line instead: Data is coming in 4/10 while the morning run fetches (the page updates every minute), N keywords will be ready tomorrow when today's Webshare data share ran out, and Last updated. Terms saved in the browser before the trained model are dropped, so pressing Get missing data once rebuilds every keyword's terms now, from the saved Google pages (no search, no Webshare data).
 - (seo) SEO Lab site check (Update old blog / New blog for each keyword) needs no button: it starts when the Prompts list opens and in the morning daily run, and a failed one starts again by itself half an hour later, up to 3 tries in a row for one keyword list (so a lasting fault cannot spend Claude credits on every page load). Recheck site stays for the admin.

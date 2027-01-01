@@ -20,7 +20,7 @@
 #define AppName "USAIndiaCFO Training Setup"
 ; The release number: build-signed-release.ps1 passes the setup's $releaseVersion (/DAppVersion=...).
 #ifndef AppVersion
-  #define AppVersion "2026.12.2.1"
+  #define AppVersion "2027.1.1.1"
 #endif
 #define Publisher "USAIndiaCFO"
 
