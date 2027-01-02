@@ -5,6 +5,7 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 affects most: writer, fact-check, ops, seo, publisher, social.
 
 ## 2027-01-02
+- (ops) Training sign-in in Safe Exam Browser survives a Wi-Fi drop: the page keeps trying its one-time code for 5 minutes (before, about 25 seconds offline), and the same code is accepted again for 6 minutes after its first use, and a refresh during sign-in keeps the code, so a short Wi-Fi drop, a lost reply or a refresh no longer shows "Could not sign in to training". Codes still expire after 10 minutes. Nothing to install on the laptops.
 - (ops) Timesheet auto-fill: the flat 8h maximum is gone. The rule from before 15 December applies (activity watcher, first to last activity); only a day under 5h or over 9h is checked against Zoho People: it starts at check-in and ends at check-out, or at the last activity when the person worked after checking out. Google Calendar meetings outside that time are added too (a block over 4h, such as leave, is not). The backfill also covers days posted without any watcher data, and compares with the hours really on the Zoho entry.
 
 ## 2027-01-01

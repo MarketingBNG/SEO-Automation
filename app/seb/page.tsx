@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { SEB_BUILD_TAG } from '@/lib/sebBuild';
+import { forgetCode, pendingCode, redeemWithRetry, rememberCode } from '@/lib/sebSignIn';
 
 // The game UI is loaded only when a lesson is shown. Isolating it in its own chunk (ssr:false) means a
 // problem loading/evaluating the game can never block the whole /seb page from hydrating and running its
@@ -24,10 +25,8 @@ type Today = { status: string; locked: boolean; name: string | null; item: any; 
 // forever. Every call aborts after its timeout and surfaces a clear error with Retry.
 const TODAY_TIMEOUT_MS = 12000;
 // Redeeming the launcher's code: each attempt waits up to 30 s (a laptop's network can be slow right
-// after logon), up to 6 attempts 5 s apart.
+// after logon), 5 s apart, for up to 5 minutes (lib/sebSignIn.ts).
 const CHECKIN_TIMEOUT_MS = 30000;
-const CHECKIN_ATTEMPTS = 6;
-const CHECKIN_RETRY_GAP_MS = 5000;
 const ACTION_TIMEOUT_MS = 20000;
 // Submitting a test can take longer: written answers are graded by the AI on the server.
 const SUBMIT_TIMEOUT_MS = 120000;
@@ -81,8 +80,8 @@ export default function SebPage() {
   }, []);
 
   // On launch the Windows launcher opens /seb#code=<fresh single-use code> (from the enrollment
-  // exchange). The code is kept in memory, scrubbed from the address bar, and redeemed with retries: up to
-  // CHECKIN_ATTEMPTS attempts, CHECKIN_RETRY_GAP_MS apart, each waiting up to CHECKIN_TIMEOUT_MS. Only a
+  // exchange). The code is scrubbed from the address bar, kept for this window until it is used (a refresh carries on), and redeemed with retries
+  // for up to 5 minutes (lib/sebSignIn.ts), each attempt waiting up to CHECKIN_TIMEOUT_MS. Only a
   // network error, a timeout or a 5xx is retried; a 401 (invalid, expired or already used code) is final.
   // Before each retry /api/seb/today is asked: a 200 means an earlier attempt did sign in and only its reply
   // was lost, so the loop stops. Then load() shows the training, or the "Could not sign in" screen.
@@ -91,26 +90,20 @@ export default function SebPage() {
       try {
         const h = typeof window !== 'undefined' ? window.location.hash : '';
         const m = h ? /[#&]code=([^&]+)/.exec(h) : null;
-        if (m) {
-          const c = decodeURIComponent(m[1]);
+        const c = m ? decodeURIComponent(m[1]) : pendingCode();
+        if (c) {
+          rememberCode(c);
           try { history.replaceState(null, '', window.location.pathname); } catch { /* ignore */ }
           signingRef.current = true;
           try {
-            for (let attempt = 1; attempt <= CHECKIN_ATTEMPTS; attempt++) {
-              setSigningIn(attempt);
-              if (attempt > 1) {
-                await new Promise((r) => setTimeout(r, CHECKIN_RETRY_GAP_MS));
-                try {
-                  const t = await fetchWithTimeout('/api/seb/today', {}, TODAY_TIMEOUT_MS);
-                  if (t.ok) break; // an earlier attempt signed in; its reply was lost
-                } catch { /* not reachable yet: try the code again */ }
-              }
-              try {
-                const r = await fetchWithTimeout('/api/seb/check-in', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: c }) }, CHECKIN_TIMEOUT_MS);
-                if (r.ok) break; // signed in
-                if (r.status < 500) break; // 401 invalid/expired/used code (or another client error): final
-              } catch { /* network error or timeout: retry */ }
-            }
+            const result = await redeemWithRetry({
+              redeem: async () => (await fetchWithTimeout('/api/seb/check-in', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: c }) }, CHECKIN_TIMEOUT_MS)).status,
+              signedIn: async () => (await fetchWithTimeout('/api/seb/today', {}, TODAY_TIMEOUT_MS)).ok,
+              wait: (ms) => new Promise((r) => setTimeout(r, ms)),
+              now: () => Date.now(),
+              onAttempt: setSigningIn,
+            });
+            if (result !== 'offline') forgetCode();
           } finally {
             signingRef.current = false;
             setSigningIn(0);
@@ -132,6 +125,7 @@ export default function SebPage() {
       if (r.status === 401) { setMsg('That code is not valid or has expired. Get a new code from seo.usaindiacfo.us/seb-code.'); return; }
       if (!r.ok) { setMsg(`Could not sign in (HTTP ${r.status}). Try again.`); return; }
       setManualCode('');
+      forgetCode();
       await load();
     } catch (e: any) {
       setMsg(e?.name === 'AbortError' ? 'Signing in timed out. Check the Wi-Fi and try again.' : 'Could not reach the server. Check the Wi-Fi and try again.');
@@ -229,8 +223,8 @@ export default function SebPage() {
   if (signingIn > 0 && !today) {
     return (
       <div className={wrap}><div className={card}>
-        <div>Signing in… (attempt {signingIn} of {CHECKIN_ATTEMPTS})</div>
-        <p className="mt-2 text-xs text-slate-400">Waiting for the network. This can take a minute after the laptop starts.</p>
+        <div>Signing in… (attempt {signingIn})</div>
+        <p className="mt-2 text-xs text-slate-400">Waiting for the network. Keep the Wi-Fi connected: this page keeps trying for up to 5 minutes.</p>
         <div className="mt-3 text-[10px] text-slate-500">build {BUILD_TAG}</div>
       </div></div>
     );

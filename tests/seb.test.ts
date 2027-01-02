@@ -93,11 +93,26 @@ test('non-timeout Zoho error -> failed (retryable)', { skip: !db }, async () => 
 });
 
 // ---- Identity handoff: single-use + expiry ----
-test('handoff code is single use', { skip: !db }, async () => {
+const firstUsed = (code: string, secondsAgo: number) => prisma.seb_handoffs.update({ where: { code }, data: { used_at: new Date(Date.now() - secondsAgo * 1000).toISOString().slice(0, 19).replace('T', ' ') } });
+
+test('handoff code: a retry within 6 minutes of the first use works, later it is refused', { skip: !db }, async () => {
   await wipe();
   const { code } = await seb.mintHandoff('h@x.com');
   assert.equal(await seb.redeemHandoff(code), 'h@x.com');
-  assert.equal(await seb.redeemHandoff(code), null, 'cannot be reused');
+  await firstUsed(code, 330);
+  const before = (await prisma.seb_handoffs.findUnique({ where: { code } })).used_at;
+  assert.equal(await seb.redeemHandoff(code), 'h@x.com', 'a retry after a lost reply signs in');
+  assert.equal((await prisma.seb_handoffs.findUnique({ where: { code } })).used_at, before, 'a retry does not extend the window');
+  await firstUsed(code, 370);
+  assert.equal(await seb.redeemHandoff(code), null, 'cannot be reused after the window');
+});
+
+test('handoff code: a retry never works past the expiry', { skip: !db }, async () => {
+  await wipe();
+  const { code } = await seb.mintHandoff('h@x.com');
+  assert.equal(await seb.redeemHandoff(code), 'h@x.com');
+  await prisma.seb_handoffs.update({ where: { code }, data: { expires_at: '2000-01-01 00:00:00' } });
+  assert.equal(await seb.redeemHandoff(code), null);
 });
 
 test('expired handoff is rejected', { skip: !db }, async () => {
@@ -119,7 +134,7 @@ test('a minted code expires about 10 minutes from now', { skip: !db }, async () 
   assert.ok(exp - before >= 10 * 60 * 1000 - 2000 && exp - before <= 10 * 60 * 1000 + 2000, `expires ${expiresAt}`);
 });
 
-test('check-in: a redeemed code cannot be reused, and an expired code returns 401', { skip: !db }, async () => {
+test('check-in: a lost reply can be retried, an old used code and an expired code return 401', { skip: !db }, async () => {
   await wipe();
   const { POST } = require('../app/api/seb/check-in/route') as typeof import('../app/api/seb/check-in/route');
   const call = (code: string) => POST(new Request('http://x/api/seb/check-in', { method: 'POST', body: JSON.stringify({ code }) }) as any);
@@ -127,7 +142,11 @@ test('check-in: a redeemed code cannot be reused, and an expired code returns 40
   const first = await call(code);
   assert.equal(first.status, 200);
   assert.match(String(first.headers.get('set-cookie')), /seb_session=/);
-  assert.equal((await call(code)).status, 401, 'a redeemed code cannot be reused');
+  const again = await call(code);
+  assert.equal(again.status, 200, 'the retry after a lost reply signs in');
+  assert.match(String(again.headers.get('set-cookie')), /seb_session=/);
+  await firstUsed(code, 370);
+  assert.equal((await call(code)).status, 401, 'an old used code is refused');
   await prisma.seb_handoffs.create({ data: { code: 'OLDCODE', email: 'redeem@x.com', expires_at: '2000-01-01 00:00:00' } });
   assert.equal((await call('OLDCODE')).status, 401, 'an expired code is refused');
 });
@@ -142,11 +161,52 @@ test('handoff failure reason: used, expired, unknown (for the log; never the cod
   assert.equal(await seb.handoffFailureReason('NO-SUCH-CODE'), 'unknown');
 });
 
-test('SEB page waits 30 s per redeem attempt, 6 attempts 5 s apart (pure)', () => {
+// A fake clock: each redeem/signedIn call takes no time unless the step says so.
+const { redeemWithRetry, CHECKIN_WINDOW_MS, rememberCode, pendingCode, forgetCode } = require('../lib/sebSignIn') as typeof import('../lib/sebSignIn');
+function signIn(redeem: (t: number) => number, signedIn: (t: number) => boolean = () => false) {
+  let t = 0; let tries = 0;
+  const run = redeemWithRetry({ redeem: async () => { tries++; return redeem(t); }, signedIn: async () => signedIn(t), wait: async (ms) => { t += ms; }, now: () => t });
+  return run.then((result) => ({ result, tries, seconds: t / 1000 }));
+}
+const offline = (): never => { throw new Error('offline'); };
+
+test('SEB sign-in keeps trying while the Wi-Fi is off, and signs in when it is back (pure)', async () => {
+  const r = await signIn((t) => (t < 4 * 60000 ? offline() : 200));
+  assert.equal(r.result, 'signed-in');
+  assert.equal(r.seconds, 240);
+});
+
+test('SEB sign-in gives up after 5 minutes offline (pure)', async () => {
+  const r = await signIn(offline, offline);
+  assert.equal(r.result, 'offline');
+  assert.equal(r.seconds * 1000, CHECKIN_WINDOW_MS);
+});
+
+test('SEB sign-in: a refused code is final, a server error is retried, an existing session ends it (pure)', async () => {
+  assert.deepEqual(await signIn(() => 401), { result: 'refused', tries: 1, seconds: 0 });
+  assert.deepEqual(await signIn((t) => (t === 0 ? 503 : 200)), { result: 'signed-in', tries: 2, seconds: 5 });
+  assert.deepEqual(await signIn(offline, () => true), { result: 'signed-in', tries: 1, seconds: 5 });
+});
+
+test('SEB sign-in: the code survives a refresh until it is used; blocked storage is harmless (pure)', () => {
+  const m = new Map<string, string>();
+  const s = () => ({ getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) });
+  assert.equal(pendingCode(s), null);
+  rememberCode('abc', s);
+  assert.equal(pendingCode(s), 'abc');
+  forgetCode(s);
+  assert.equal(pendingCode(s), null);
+  const blocked = () => { throw new Error('blocked'); };
+  assert.doesNotThrow(() => { rememberCode('abc', blocked); forgetCode(blocked); });
+  assert.equal(pendingCode(blocked), null);
+});
+
+test('a used code stays redeemable longer than the page keeps trying (pure)', () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'app', 'seb', 'page.tsx'), 'utf8');
-  assert.match(src, /const CHECKIN_TIMEOUT_MS = 30000;/);
-  assert.match(src, /const CHECKIN_ATTEMPTS = 6;/);
-  assert.match(src, /const CHECKIN_RETRY_GAP_MS = 5000;/);
+  const perTry = Number(/const CHECKIN_TIMEOUT_MS = (\d+);/.exec(src)?.[1]);
+  assert.equal(perTry, 30000);
+  assert.ok(seb.HANDOFF_REPLAY_MS > CHECKIN_WINDOW_MS + perTry);
+  assert.ok(seb.HANDOFF_REPLAY_MS < seb.HANDOFF_TTL_MS);
 });
 
 // ---- Same-day resume and completed-day restart (by day, via the real gate) ----

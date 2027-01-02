@@ -72,15 +72,25 @@ export async function mintHandoff(email: string): Promise<{ code: string; expire
   return { code, expiresAt };
 }
 
-// Redeemed once in SEB. Atomically claims the code (used_at null -> now) so it cannot be reused, and
-// only if it has not expired. Returns the email, or null when invalid/expired/already used.
+// A code stays redeemable for this long after its first use. If the Wi-Fi drops between the server
+// claiming the code and SEB receiving the session cookie, the page retries the same code; without this
+// it got "already used" and asked the person for a code. Longer than the page keeps trying
+// (CHECKIN_WINDOW_MS in lib/sebSignIn.ts, plus its last attempt).
+export const HANDOFF_REPLAY_MS = 6 * 60 * 1000;
+
+// Redeemed in SEB. Atomically claims the code (used_at null -> now), only if it has not expired. The same
+// code is accepted again within HANDOFF_REPLAY_MS of that first use (a retry after a lost reply), never
+// past its expiry; used_at keeps the first use, so a retry does not extend the window. Returns the email,
+// or null when invalid/expired/already used.
 export async function redeemHandoff(code: string): Promise<string | null> {
   if (!code) return null;
   const now = sqlNow();
   const claim = await prisma.seb_handoffs.updateMany({ where: { code, used_at: null, expires_at: { gt: now } }, data: { used_at: now } });
-  if (claim.count !== 1) return null;
   const row = await prisma.seb_handoffs.findUnique({ where: { code } });
-  return row?.email || null;
+  if (!row) return null;
+  if (claim.count === 1) return row.email;
+  const retry = Boolean(row.used_at) && row.used_at > sqlNow(new Date(Date.now() - HANDOFF_REPLAY_MS)) && row.expires_at > now;
+  return retry ? row.email : null;
 }
 
 // Why a code could not be redeemed, for the server log only (never the code itself): 'expired',

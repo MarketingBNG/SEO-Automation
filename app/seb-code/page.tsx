@@ -23,7 +23,7 @@ export default function SebCodePage() {
   return (
     <div style={{ fontFamily: 'system-ui', maxWidth: 480, margin: '4rem auto', padding: '0 1rem', lineHeight: 1.5 }}>
       <h1 style={{ fontSize: '1.25rem' }}>SEB check-in code</h1>
-      <p style={{ color: '#555' }}>Click to get a one-time code, then type it into the SEB training browser. It expires in about 5 minutes and works once.</p>
+      <p style={{ color: '#555' }}>Click to get a one-time code, then type it into the SEB training browser. It expires in 10 minutes and is for one sign-in.</p>
       <button onClick={getCode} disabled={busy} style={{ padding: '0.5rem 1rem', borderRadius: 8, background: '#4f46e5', color: '#fff', border: 0 }}>{busy ? 'Getting…' : 'Get code'}</button>
       {code && (
         <div style={{ marginTop: '1.5rem', padding: '1rem', borderRadius: 12, background: '#f1f5f9', textAlign: 'center' }}>
