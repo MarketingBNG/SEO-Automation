@@ -143,7 +143,7 @@ test('normal day: watcher span kept, meetings outside laptop time added, not cou
   });
   assert.equal(d.mode, 'normal');
   assert.equal(d.hours, 8, '7h span + 1h meeting before the laptop; the inside meeting is not added');
-  assert.match(d.note, /online meetings outside laptop time 1h/);
+  assert.match(d.note, /online meetings 2h \(1h of it outside laptop time, added\)/);
 });
 
 test('normal day without a calendar: the original watcher span as before', () => {

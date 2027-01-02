@@ -98,7 +98,7 @@ export function normalDay(span: { start: number; end: number } | null, busy: Int
   const meetingsAll = busy ? busyWithin(busy, dayStart, dayEnd) : 0;
   const meetingsInside = busy && span ? busyWithin(busy, span.start, span.end) : 0;
   const outside = Math.max(0, meetingsAll - meetingsInside);
-  return { spanH: r2(spanMs), outsideH: r2(outside), hours: r2(spanMs + outside) };
+  return { spanH: r2(spanMs), outsideH: r2(outside), meetingsH: r2(meetingsAll), hours: r2(spanMs + outside) };
 }
 
 // Pure: the whole decision for a day. `attendance` is only needed when the day is abnormal.
@@ -116,7 +116,7 @@ export function decideDay(i: {
     const laptop = i.span ? `${hhmm(i.span.start)}-${hhmm(i.span.end)} IST` : '';
     const note =
       `Recorded by the activity watcher: laptop ${laptop} (${n.spanH}h)` +
-      (i.busyDay === null ? '' : `, online meetings outside laptop time ${n.outsideH}h`);
+      (i.busyDay === null ? '' : `, online meetings ${n.meetingsH}h (${n.outsideH}h of it outside laptop time, added)`);
     return { hours: n.hours, watcherH: n.spanH, meetingH: i.busyDay === null ? null : n.outsideH, physicalH: 0, note, mode: 'normal' };
   }
   if (i.attendance === undefined) return { needsAttendance: true, normalH: n.hours };
