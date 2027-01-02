@@ -115,7 +115,7 @@ test('backfill: dry run shows old vs new hours and writes nothing; apply updates
   const deps = {
     dayHours: async (_e: string, day: string) => (day === '2026-12-11' ? splitDay({ attendance: null, activeMs: 0, busy: null }) : splitDay({ attendance: { start: ist('09:30'), end: ist('18:30') }, activeMs: 6 * H, busy: [{ start: ist('15:00'), end: ist('16:00') }] })),
     // 9 Dec: posted from the queue alone (the watcher missed the day), at a flat 8h.
-    findLog: async (_e: string, _p: string, day: string) => (({ '2026-12-09': { logId: 'L0', hours: 8 }, '2026-12-10': { logId: 'L1', hours: 23 }, '2026-12-12': { logId: 'L3', hours: 23 } }) as any)[day] || null,
+    findLog: async (_e: string, _p: string, day: string) => (({ '2026-12-09': { logId: 'L0', hours: 8 }, '2026-12-10': { logId: 'L1', hours: 23 }, '2026-12-12': { logId: 'L3', hours: 23 } }) as any)[day] || { none: 'none' },
     updateLog: async (...a: any[]) => { updates.push(a); return {}; },
   };
   const dry = await backfill({ from: '2026-12-01', to: '2026-12-15' }, deps);

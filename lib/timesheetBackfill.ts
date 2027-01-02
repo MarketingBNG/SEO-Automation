@@ -8,12 +8,13 @@
 import prismaClient from './prisma';
 import { projectForTeam } from './zohoProjects';
 import type { DayHours } from './timesheetHours';
+import type { FoundLog } from './zohoLogs';
 
 const prisma: any = prismaClient;
 
 export type BackfillDeps = {
   dayHours: (email: string, day: string, att: { first_at: any; last_at: any }) => Promise<DayHours>;
-  findLog: (email: string, projectId: string, day: string) => Promise<{ logId: string; hours: number } | null>;
+  findLog: (email: string, projectId: string, day: string) => Promise<FoundLog>;
   updateLog: (email: string, projectId: string, logId: string, day: string, hours: number, notes: string) => Promise<unknown>;
 };
 
@@ -55,8 +56,8 @@ export async function backfill(opts: { from: string; to: string; email?: string;
       let logId: string | null = att.zoho_log_id || q?.zoho_log_id || null;
       // The hours really on the Zoho entry now: a balanced day was not posted with the watcher's span.
       const found = await deps.findLog(att.email, projectId, att.day);
-      if (found && (!logId || logId === found.logId)) { logId = found.logId; row.oldHours = found.hours; }
-      if (!logId) { row.status = 'no-entry'; row.reason = 'the posted Zoho entry was not found (none, or more than one)'; rows.push(row); continue; }
+      if ('logId' in found && (!logId || logId === found.logId)) { logId = found.logId; row.oldHours = found.hours; }
+      if (!logId) { row.status = 'no-entry'; row.reason = 'none' in found ? found.none : 'the posted Zoho entry was not found'; rows.push(row); continue; }
       if (row.oldHours !== null && Math.abs(row.oldHours - d.hours) < 0.02) { row.status = 'same'; rows.push(row); continue; }
       row.status = 'change';
       if (opts.apply) {

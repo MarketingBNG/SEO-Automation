@@ -12,6 +12,7 @@ import { readTokens, writeTokens, hasTokens } from './tokenStore';
 import prismaClient from './prisma';
 import { sqlNow } from './time';
 import { istDay } from './topics';
+import { logId, pickWatcherLog, tasklogsOf, type FoundLog } from './zohoLogs';
 
 const prisma: any = prismaClient;
 
@@ -136,36 +137,67 @@ export async function logTime(email: string, projectId: string, day: string, hou
     hours: toHHMM(hours),
     notes,
   });
-  const log = res?.timelogs?.date?.[0]?.tasklogs?.[0] || res?.tasklogs?.[0] || null;
-  return { ok: true, zohoLogId: log ? String(log.id_string || log.id) : null };
+  logsCache.delete(logsKey(email, projectId));
+  return { ok: true, zohoLogId: logId(tasklogsOf(res)[0]) || null };
 }
 
 // Change an existing time log in place (hours and note), for the backfill. Same date, task and billing.
-export async function updateLog(email: string, projectId: string, logId: string, day: string, hours: number, notes: string) {
+export async function updateLog(email: string, projectId: string, entryId: string, day: string, hours: number, notes: string) {
   const taskId = await generalTaskId(email, projectId);
-  await zoho(email, `/restapi/portal/${PORTAL}/projects/${projectId}/tasks/${taskId}/logs/${logId}/`, 'POST', {
+  await zoho(email, `/restapi/portal/${PORTAL}/projects/${projectId}/tasks/${taskId}/logs/${entryId}/`, 'POST', {
     date_format: 'MM-dd-yyyy',
     date: toMMDDYYYY(day),
     bill_status: 'Non Billable',
     hours: toHHMM(hours),
     notes,
   });
+  logsCache.delete(logsKey(email, projectId));
   return { ok: true };
 }
 
-// Find the activity-watcher entry this app posted for a person's day, when its log id was not saved.
-// Read-only. Only a General-task entry with this app's note counts, so a person's own entries are
-// never picked up.
-export async function findWatcherLog(email: string, projectId: string, day: string): Promise<{ logId: string; hours: number } | null> {
-  const taskId = await generalTaskId(email, projectId);
-  const j = await zoho(email, `/restapi/portal/${PORTAL}/projects/${projectId}/tasks/${taskId}/logs/`, 'GET', { date: toMMDDYYYY(day), view_type: 'day', bill_status: 'All', index: '1', range: '100' });
-  const days: any[] = j?.timelogs?.date || [];
-  const logs: any[] = days.flatMap((d: any) => d?.tasklogs || []).concat(j?.tasklogs || []);
-  const ours = logs.filter((l: any) => /activity watcher/i.test(String(l?.notes || '')));
-  if (ours.length !== 1) return null; // none, or more than one: leave it to a person
-  const l = ours[0];
-  const [h, m] = String(l.hours || l.total_hours || '0:0').split(':').map(Number);
-  return { logId: String(l.id_string || l.id), hours: Math.round(((h || 0) + (m || 0) / 60) * 100) / 100 };
+// All time logs on a project's General task as the person sees them, kept for a few minutes: a backfill
+// asks for one day after another.
+const logsCache = new Map<string, { at: number; logs: Promise<any[]> }>();
+const logsKey = (email: string, projectId: string) => `${email.toLowerCase()}|${projectId}`;
+async function generalLogs(email: string, projectId: string): Promise<any[]> {
+  const key = logsKey(email, projectId);
+  const hit = logsCache.get(key);
+  if (hit && Date.now() - hit.at < 5 * 60000) return hit.logs;
+  const load = (async () => {
+    const taskId = await generalTaskId(email, projectId);
+    const all: any[] = [];
+    const size = 200;
+    for (let page = 0; page < 50; page++) {
+      const j = await zoho(email, `/restapi/portal/${PORTAL}/projects/${projectId}/tasks/${taskId}/logs/`, 'GET', { index: String(page * size + 1), range: String(size) });
+      const logs = tasklogsOf(j);
+      const seen = new Set(all.map(logId));
+      const fresh = logs.filter((l) => !seen.has(logId(l)));
+      all.push(...fresh);
+      if (!fresh.length || logs.length < size) return all;
+    }
+    throw new Error('too many time entries on the General task to read');
+  })();
+  logsCache.set(key, { at: Date.now(), logs: load });
+  load.catch(() => logsCache.delete(key));
+  return load;
+}
+
+// The person's own Zoho user id (the owner_id on their time logs).
+const ownerIds = new Map<string, string>();
+async function ownerIdOf(email: string): Promise<string> {
+  const who = email.toLowerCase();
+  const known = ownerIds.get(who);
+  if (known) return known;
+  const j = await zoho(who, '/restapi/portals/', 'GET');
+  const id = String(j?.login_id || '');
+  if (!/^\d+$/.test(id)) throw new Error('Zoho did not say which user this connection belongs to.');
+  ownerIds.set(who, id);
+  return id;
+}
+
+// Find the entry this app posted for a person's day, when its log id was not saved. Read-only.
+export async function findWatcherLog(email: string, projectId: string, day: string): Promise<FoundLog> {
+  return pickWatcherLog(await generalLogs(email, projectId), day, await ownerIdOf(email));
 }
 
 // Log one person's hours for a day to their team's project General task (rule: lib/timesheetHours). Runs once per day: if logged_at is already set, it does nothing.
