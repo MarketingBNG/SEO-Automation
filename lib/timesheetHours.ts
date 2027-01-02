@@ -10,7 +10,10 @@
 //   2. Activity watcher active time counts inside that.
 //   3. Google Calendar busy time inside check-in to check-out counts as online meetings.
 //   4. Whatever is left is physical meetings.
-//   5. At most BALANCED_MAX hours are logged; the real check-in and check-out stay in the note.
+//   5. Work after check-out counts by the normal rule: the day then ends at the last watcher activity.
+//   6. Google Calendar meetings before check-in or after the day's end are added, as on a normal day. A
+//      block over MAX_OUTSIDE_BLOCK_HOURS (leave, an all-day event) is not taken for a meeting.
+//   The hours are the real times, never rounded to a fixed figure.
 // A day the watcher missed completely (not running) is balanced the same way.
 // With no complete Zoho People record for an abnormal day (not connected, not checked out) it waits.
 import type { Interval } from './googleCalendar';
@@ -22,13 +25,14 @@ export const MAX_DAY_HOURS = 16;
 export const NORMAL_MIN = 5;
 export const NORMAL_MAX = 9;
 
-// The most a balanced day is logged for. A shorter real attendance (a half day) stays as it is.
-export const BALANCED_MAX = 8;
+// On a balanced day, a busy block outside check-in to check-out longer than this is not a meeting.
+export const MAX_OUTSIDE_BLOCK_HOURS = 4;
 
 export type DayInputs = {
   attendance: { start: number; end: number } | null; // Zoho People check-in / check-out (epoch ms)
   activeMs: number; // activity watcher active time for the day
   busy: Interval[] | null; // Google Calendar busy blocks; null = calendar not connected
+  lastActive?: number | null; // last watcher activity of the day (epoch ms)
 };
 export type DayHours = { hours: number; watcherH: number; meetingH: number | null; physicalH: number; note: string; mode?: 'normal' | 'balanced' } | { wait: string };
 
@@ -56,22 +60,34 @@ export function busyWithin(busy: Interval[], start: number, end: number): number
 }
 
 // Pure: the day's hours and split from its inputs. Tested without Zoho, Google or a database.
-export function splitDay(i: DayInputs, maxHours = Infinity): DayHours {
+export function splitDay(i: DayInputs): DayHours {
   if (!i.attendance) return { wait: 'waiting for Zoho People check-in and check-out' };
-  const fullMs = i.attendance.end - i.attendance.start;
-  const dayMs = Math.min(fullMs, maxHours * 3600000);
-  if (fullMs <= 0) return { wait: 'Zoho People check-out is not after check-in' };
-  if (fullMs > MAX_DAY_HOURS * 3600000) return { wait: `Zoho People shows over ${MAX_DAY_HOURS}h (check-out missing?)` };
-  const watcher = Math.min(Math.max(0, i.activeMs || 0), dayMs);
-  const meetings = i.busy ? Math.min(busyWithin(i.busy, i.attendance.start, i.attendance.end), dayMs - watcher) : 0;
+  const attMs = i.attendance.end - i.attendance.start;
+  if (attMs <= 0) return { wait: 'Zoho People check-out is not after check-in' };
+  if (attMs > MAX_DAY_HOURS * 3600000) return { wait: `Zoho People shows over ${MAX_DAY_HOURS}h (check-out missing?)` };
+  const active = Math.max(0, i.activeMs || 0);
+  const late = i.lastActive ? Math.max(0, i.lastActive - i.attendance.end) : 0;
+  // Meetings outside the attendance and the laptop time after it, each minute counted once.
+  const from = i.attendance.start;
+  const to = i.attendance.end + late;
+  const blocks = (i.busy || []).filter((b) => b.end - b.start <= MAX_OUTSIDE_BLOCK_HOURS * 3600000);
+  const outside = busyWithin(blocks, -Infinity, Infinity) - busyWithin(blocks, from, to);
+  const dayMs = attMs + late + outside;
+  // The split explains check-in to check-out only; time after check-out is never called a physical meeting.
+  const watcher = Math.min(active, attMs);
+  const meetings = i.busy ? Math.min(busyWithin(i.busy, i.attendance.start, i.attendance.end), attMs - watcher) : 0;
   const hours = r2(dayMs);
   const watcherH = r2(watcher);
-  const meetingH = i.busy ? r2(meetings) : null;
-  const physicalH = Math.max(0, Math.round((hours - watcherH - (meetingH || 0)) * 100) / 100);
+  const insideH = r2(meetings);
+  const meetingH = i.busy ? r2(meetings + outside) : null;
+  const physicalH = Math.max(0, Math.round((r2(attMs) - watcherH - insideH) * 100) / 100);
+  const extra =
+    (r2(late) > 0 ? ` + ${r2(late)}h after check-out (last activity ${hhmm(i.lastActive as number)})` : '') +
+    (r2(outside) > 0 ? ` + ${r2(outside)}h online meetings outside it` : '');
   const note =
-    `Attendance ${hhmm(i.attendance.start)}-${hhmm(i.attendance.end)} IST (${r2(fullMs)}h${fullMs > dayMs ? `, logged as the ${maxHours}h maximum` : ''}): ` +
+    `Attendance ${hhmm(i.attendance.start)}-${hhmm(i.attendance.end)} IST (${r2(attMs)}h)${extra ? `${extra} = ${hours}h` : ''}: ` +
     `activity watcher ${watcherH}h, ` +
-    (meetingH === null ? 'online meetings n/a (calendar not connected), ' : `online meetings ${meetingH}h, `) +
+    (meetingH === null ? 'online meetings n/a (calendar not connected), ' : `online meetings ${insideH}h, `) +
     `physical meetings ${physicalH}h`;
   return { hours, watcherH, meetingH, physicalH, note };
 }
@@ -104,7 +120,7 @@ export function decideDay(i: {
     return { hours: n.hours, watcherH: n.spanH, meetingH: i.busyDay === null ? null : n.outsideH, physicalH: 0, note, mode: 'normal' };
   }
   if (i.attendance === undefined) return { needsAttendance: true, normalH: n.hours };
-  const d = splitDay({ attendance: i.attendance, activeMs: i.activeMs, busy: i.busyDay }, BALANCED_MAX);
+  const d = splitDay({ attendance: i.attendance, activeMs: i.activeMs, busy: i.busyDay, lastActive: i.span?.end });
   if ('wait' in d) return { wait: `${n.hours}h is outside ${NORMAL_MIN}-${NORMAL_MAX}h; ${d.wait}` };
   return { ...d, note: `Balanced (watcher day was ${n.hours}h): ${d.note}`, mode: 'balanced' };
 }

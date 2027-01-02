@@ -29,24 +29,21 @@ export type BackfillRow = {
   reason?: string;
 };
 
-const parseMs = (s: any): number | null => {
-  const t = Date.parse(String(s || '').replace(' ', 'T') + 'Z');
-  return Number.isFinite(t) ? t : null;
-};
-const spanHours = (a: any, b: any) => {
-  const x = parseMs(a);
-  const y = parseMs(b);
-  return x !== null && y !== null && y > x ? Math.round(((y - x) / 3600000) * 100) / 100 : 0;
-};
-
 export async function backfill(opts: { from: string; to: string; email?: string; apply?: boolean }, deps: BackfillDeps): Promise<{ rows: BackfillRow[]; summary: Record<string, number> }> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(opts.from) || !/^\d{4}-\d{2}-\d{2}$/.test(opts.to) || opts.from > opts.to) throw Object.assign(new Error('from and to must be YYYY-MM-DD, from on or before to.'), { status: 400 });
   const where: any = { day: { gte: opts.from, lte: opts.to }, logged_at: { not: null } };
   if (opts.email) where.email = opts.email.toLowerCase();
-  const days = await prisma.work_attendance.findMany({ where, orderBy: [{ day: 'asc' }, { email: 'asc' }] });
+  const posted = await prisma.work_attendance.findMany({ where });
+  // Days the watcher missed have no work_attendance row: they are known from the queue alone.
+  const qWhere: any = { day: { gte: opts.from, lte: opts.to }, status: 'done' };
+  if (opts.email) qWhere.email = opts.email.toLowerCase();
+  const done = await prisma.timesheet_sync_queue.findMany({ where: qWhere, select: { email: true, day: true } });
+  const have = new Set(posted.map((a: any) => `${a.email}|${a.day}`));
+  const missed = done.filter((q: any) => !have.has(`${q.email}|${q.day}`)).map((q: any) => ({ email: q.email, day: q.day, first_at: null, last_at: null, zoho_log_id: null }));
+  const days = [...posted, ...missed].sort((a: any, b: any) => (a.day + a.email < b.day + b.email ? -1 : 1));
   const rows: BackfillRow[] = [];
   for (const att of days) {
-    const row: BackfillRow = { email: att.email, day: att.day, status: 'error', oldHours: spanHours(att.first_at, att.last_at), newHours: null };
+    const row: BackfillRow = { email: att.email, day: att.day, status: 'error', oldHours: null, newHours: null };
     try {
       const q = await prisma.timesheet_sync_queue.findUnique({ where: { email_day: { email: att.email, day: att.day } } });
       const member = await prisma.team_members.findUnique({ where: { email: att.email }, select: { team: true } });
@@ -56,16 +53,15 @@ export async function backfill(opts: { from: string; to: string; email?: string;
       if ('wait' in d) { row.status = 'wait'; row.reason = d.wait; rows.push(row); continue; }
       Object.assign(row, { newHours: d.hours, watcherH: d.watcherH, meetingH: d.meetingH, physicalH: d.physicalH });
       let logId: string | null = att.zoho_log_id || q?.zoho_log_id || null;
-      if (!logId) {
-        const found = await deps.findLog(att.email, projectId, att.day);
-        if (found) { logId = found.logId; row.oldHours = found.hours; }
-      }
+      // The hours really on the Zoho entry now: a balanced day was not posted with the watcher's span.
+      const found = await deps.findLog(att.email, projectId, att.day);
+      if (found && (!logId || logId === found.logId)) { logId = found.logId; row.oldHours = found.hours; }
       if (!logId) { row.status = 'no-entry'; row.reason = 'the posted Zoho entry was not found (none, or more than one)'; rows.push(row); continue; }
       if (row.oldHours !== null && Math.abs(row.oldHours - d.hours) < 0.02) { row.status = 'same'; rows.push(row); continue; }
       row.status = 'change';
       if (opts.apply) {
         await deps.updateLog(att.email, projectId, logId, att.day, d.hours, `${d.note} (corrected)`);
-        await prisma.work_attendance.update({ where: { email_day: { email: att.email, day: att.day } }, data: { zoho_log_id: logId } });
+        await prisma.work_attendance.updateMany({ where: { email: att.email, day: att.day }, data: { zoho_log_id: logId } });
         if (q) await prisma.timesheet_sync_queue.update({ where: { email_day: { email: att.email, day: att.day } }, data: { zoho_log_id: logId, note: `corrected to ${d.hours}h` } });
         row.status = 'updated';
       }

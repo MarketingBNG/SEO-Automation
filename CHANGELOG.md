@@ -4,6 +4,9 @@ What changed in the dashboard, newest first. Claude Code adds a line with every 
 `main`. Format: `- (part) what changed and what it means for the work`, where the part is the one it
 affects most: writer, fact-check, ops, seo, publisher, social.
 
+## 2027-01-02
+- (ops) Timesheet auto-fill: the flat 8h maximum is gone. The rule from before 15 December applies (activity watcher, first to last activity); only a day under 5h or over 9h is checked against Zoho People: it starts at check-in and ends at check-out, or at the last activity when the person worked after checking out. Google Calendar meetings outside that time are added too (a block over 4h, such as leave, is not). The backfill also covers days posted without any watcher data, and compares with the hours really on the Zoho entry.
+
 ## 2027-01-01
 - (ops) Timesheet auto-fill: days under 5h or over 9h were never filled, because the check-in and check-out times from Zoho People were not understood when the month is a word (15-Dec-2026 10:10 AM). They are read now, a time that is not understood or a person not connected is shown as the reason, and such a day is logged from check-in to check-out for at most 8h (the real times stay in the note; a half day stays a half day). Days the activity watcher missed completely are filled the same way when there was a check-in or dashboard use. Waiting days of the last 31 days are retried every hour.
 - (ops) The laptop setup source is back to release 2026.12.2.1: today's 2027.1.1.1 change was never signed or published, so no laptop was affected and training stays as it was.
